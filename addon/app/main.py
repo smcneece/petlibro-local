@@ -669,6 +669,7 @@ async def handle_api_settings_post(request):
             for serial, cfg in storage.get_devices().items():
                 if cfg.get("device_type") in ("one_rfid", "granary"):
                     asyncio.ensure_future(devices.republish_ha_discovery(serial))
+        devices.set_clock_correction_threshold(settings["clock_correction_threshold_secs"])
         devices.configure(
             settings["mqtt_host"],
             settings["mqtt_port"],
@@ -1042,6 +1043,7 @@ async def handle_api_device_image_upload(request):
 
 async def on_startup(app):
     settings = storage.get_settings()
+    devices.set_clock_correction_threshold(settings["clock_correction_threshold_secs"])
     devices.configure(
         settings["mqtt_host"],
         settings["mqtt_port"],

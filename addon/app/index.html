@@ -134,6 +134,11 @@
           </select>
           <p class="form-hint" data-i18n="settings.tz_hint">Enter schedule times in local time. Saved schedules follow daylight saving changes in this timezone. Changing the timezone keeps existing UTC times, so displayed local meal times may change; check and correct them before saving.</p>
         </div>
+        <div class="form-row">
+          <label class="form-label" data-i18n="settings.clock_correction_threshold">Clock Correction Threshold (seconds)</label>
+          <input class="form-input" id="s-clock-correction-threshold" type="number" min="5" max="300" step="1" placeholder="30">
+          <p class="form-hint" data-i18n="settings.clock_correction_threshold_hint">How far a device's clock may differ from this server's clock before it is corrected (5 to 300, default 30). Lower values can trigger more corrections, since the measured difference includes network delay.</p>
+        </div>
       </div>
       <div class="settings-section">
         <h2 data-i18n="settings.language">Language</h2>

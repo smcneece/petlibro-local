@@ -315,6 +315,8 @@ function renderSettings() {
   }
   const audioUrlEl = document.getElementById("s-local-audio-base-url");
   if (audioUrlEl) audioUrlEl.value = _settings.local_audio_base_url || "";
+  const clockEl = document.getElementById("s-clock-correction-threshold");
+  if (clockEl) clockEl.value = _settings.clock_correction_threshold_secs;
 }
 
 
@@ -337,11 +339,15 @@ async function saveSettings(fromTab) {
     notify_push_token: (document.getElementById("s-notify-push-token")?.value || "").trim(),
     local_audio_base_url: (document.getElementById("s-local-audio-base-url")?.value || "").trim(),
   };
+  // A blank or fractional field is left out (the saved value stays); the server clamps.
+  const clockInput = document.getElementById("s-clock-correction-threshold");
+  if (Number.isInteger(clockInput?.valueAsNumber)) body.clock_correction_threshold_secs = clockInput.valueAsNumber;
   const statusEl = document.getElementById("mqtt-status");
   statusEl.className = "mqtt-status";
   try {
     const result = await api("POST", "/api/settings", body);
     _settings = result;
+    if (clockInput) clockInput.value = result.clock_correction_threshold_secs;   // as clamped
     const ind = document.getElementById(`save-indicator-${fromTab}`);
     if (ind) { ind.classList.add("show"); setTimeout(() => ind.classList.remove("show"), 2000); }
     if (result.mqtt_ok === true) {
