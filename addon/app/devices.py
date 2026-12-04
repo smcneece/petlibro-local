@@ -82,6 +82,17 @@ CLOCK_SLOW_HOLD_MAX_SECS = 3600
 # time almost instantly (a Reddit user measured ~0.13s) but not literally
 # instantly, so a meal right at the edge of the jump is treated as inside it.
 CLOCK_HOLD_SLACK_SECS = 5
+# A slow clock is only held for meals the feeder has NOT served yet. A feeder
+# that loses the broker reboots and restores a clock saved earlier (OBSERVED on
+# four Granaries, 2026-12-04: all came back at 07:30:09 after rebooting at
+# 08:09), so a meal it already fed can lie ahead of its clock again. Holding the
+# correction then lets it feed that meal a second time; jumping is what prevents
+# it. A meal counts as served when a scheduled dispense was recorded for it: the
+# same planId when the feeder reports one (the Granary does), otherwise the
+# latest meal due by the dispense time. The window allows a clock up to a
+# couple of minutes fast, and a slow one held up to CLOCK_SLOW_HOLD_MAX_SECS.
+SERVED_EARLY_SECS = 120
+SERVED_LATE_SECS = CLOCK_SLOW_HOLD_MAX_SECS + 900
 
 # Cloud-style time sync (OBSERVED 2026-10-09 on a One RFID, fw 3.0.72): the real
 # cloud sends the feeder an unprompted NTP_SYNC on connect, the feeder acks it
@@ -2280,7 +2291,12 @@ async def _ack_grain_output(serial: str, event_topic: str, data: dict) -> None:
             if data.get("type") in (1, 2):
                 source = "scheduled" if data["type"] == 1 else "manual"
             _storage.record_intake(serial, portions)
-            _storage.log_feeder_event(serial, "food_dispensed", portions=portions, extra={"source": source})
+            extra = {"source": source}
+            # Which plan fired it (the Granary reports planId), so the clock hold
+            # can tell exactly which meal was already served.
+            if data.get("planId") is not None:
+                extra["plan_id"] = data["planId"]
+            _storage.log_feeder_event(serial, "food_dispensed", portions=portions, extra=extra)
             _storage.save_device(serial, {"last_fed_ts": int(_time.time())})
             asyncio.ensure_future(_publish_ha_state(serial))
             device_cfg = _storage.get_devices().get(serial, {})
@@ -2914,6 +2930,11 @@ def _scheduled_times_between(serial: str, start: float, end: float) -> list:
     """Epoch seconds of every enabled scheduled feed with start < time <= end.
     Plans store executionTime as UTC HH:MM and repeatDay as 1=Mon..7=Sun, the
     same convention the Next Meal sensor and the missed-feed alert use."""
+    return [ts for ts, _ in _scheduled_feeds_between(serial, start, end)]
+
+
+def _scheduled_feeds_between(serial: str, start: float, end: float) -> list:
+    """Like _scheduled_times_between, as (epoch seconds, plan) pairs."""
     import datetime as _dt
     import storage as _storage
     if end <= start:
@@ -2934,9 +2955,38 @@ def _scheduled_times_between(serial: str, start: float, end: float) -> list:
             if day.weekday() + 1 in repeat_day:
                 ts = _dt.datetime(day.year, day.month, day.day, h, m, tzinfo=_dt.timezone.utc).timestamp()
                 if start < ts <= end and not _storage.occurrence_skipped(plan, ts):
-                    out.append(ts)
+                    out.append((ts, plan))
             day += _dt.timedelta(days=1)
-    return sorted(out)
+    return sorted(out, key=lambda f: f[0])
+
+
+def _served_feed_times(serial: str, feeds: list, now: float) -> set:
+    """The times among feeds ((time, plan) pairs, all due by now) that already
+    have a scheduled dispense recorded, see SERVED_EARLY_SECS."""
+    import storage as _storage
+    if not feeds:
+        return set()
+    dispenses = [(e.get("ts", 0) / 1000, e.get("plan_id")) for e in _storage.get_feeder_log(serial, 200)
+                 if e.get("type") == "food_dispensed" and e.get("source") == "scheduled"]
+    if not dispenses:
+        return set()
+    # Every meal due up to the newest dispense we could match, for the no-planId rule.
+    all_times = _scheduled_times_between(serial, feeds[0][0] - 1, now + SERVED_EARLY_SECS)
+    served = set()
+    for t, plan in feeds:
+        for d, plan_id in dispenses:
+            if not (t - SERVED_EARLY_SECS <= d <= min(now, t + SERVED_LATE_SECS)):
+                continue
+            if plan_id is not None and plan.get("planId") is not None:
+                if str(plan_id) == str(plan["planId"]):
+                    served.add(t)
+                    break
+                continue  # another plan's dispense
+            # No planId to go by: it served the latest meal due by then.
+            if not any(t < x <= d + SERVED_EARLY_SECS for x in all_times):
+                served.add(t)
+                break
+    return served
 
 
 def _fmt_feed_time(epoch: float) -> str:
@@ -2946,14 +2996,25 @@ def _fmt_feed_time(epoch: float) -> str:
 
 def _clock_hold_reason(serial: str, offset: int, now: float):
     """Why a time correction should wait, or None if it is safe to jump now.
-    offset > 0 means the device clock is slow. Returns (reason, meal_times)."""
+    offset > 0 means the device clock is slow. Returns (reason, meal_times),
+    where a slow clock's meal_times are only the meals not yet served."""
     import storage as _storage
     device_now = now - offset
     if offset > 0:
-        meals = _scheduled_times_between(serial, device_now - CLOCK_HOLD_SLACK_SECS, now + CLOCK_HOLD_SLACK_SECS)
+        feeds = _scheduled_feeds_between(serial, device_now - CLOCK_HOLD_SLACK_SECS, now + CLOCK_HOLD_SLACK_SECS)
+        # Only a meal the feeder has not served yet can be skipped. One it already
+        # served is ahead of its clock again because the clock went back (a reboot
+        # restores an older saved time): jumping now is what stops a second feed.
+        served = _served_feed_times(serial, [f for f in feeds if f[0] <= now], now)
+        meals = [t for t, _ in feeds if t not in served]
         if meals:
             return ("a scheduled feed at %s falls inside the %ds jump and would be skipped"
                     % (", ".join(_fmt_feed_time(x) for x in meals), offset)), meals
+        if served:
+            _ntp_logger.info("CLOCK OFF %+ds on %s... (%s): the %s feed inside the jump was already dispensed, "
+                             "so the correction is not held (holding it would feed it again)",
+                             offset, serial[:6], _device_name(serial),
+                             ", ".join(_fmt_feed_time(x) for x in sorted(served)))
         return None, []
     meals = _scheduled_times_between(serial, now - CLOCK_HOLD_SLACK_SECS, device_now + CLOCK_HOLD_SLACK_SECS)
     if meals:
