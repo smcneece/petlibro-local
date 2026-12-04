@@ -172,7 +172,7 @@ def feed_result(data: dict, now: float) -> dict:
         "portions_dispensed": actual,
         "portions_requested": expected,
         "error_code": err,
-        "source": "scheduled" if kind == 1 else "manual" if kind == 2 else None,
+        "source": "scheduled" if kind == 1 else "manual" if kind in (2, 3) else None,   # 3: the feeder's own button
         "plan_id": data.get("planId"),
         "time": datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc).isoformat(),
     }

@@ -91,7 +91,7 @@ Events the device sends on `event/post`:
 | `cmd` | Fields | Meaning |
 |-------|--------|---------|
 | `GET_FEEDING_PLAN_EVENT` | | The device asks for its plans. Answer with `GET_FEEDING_PLAN_EVENT`, `code` 0 and `plans`. |
-| `GRAIN_OUTPUT_EVENT` | `finished`, `actualGrainNum`, `execStep` | Feeding progress. `finished` with a positive `actualGrainNum` is a completed dispense. |
+| `GRAIN_OUTPUT_EVENT` | `finished`, `actualGrainNum`, `execStep`, `type`, `planId` | Feeding progress. `finished` with a positive `actualGrainNum` is a completed dispense. `type` is 1 for a scheduled feed, 2 for Feed Now and 3 for the button on the feeder (3 seen on a camera Granary). A scheduled feed carries the `planId` of the plan that fired it (One RFID and Granary). |
 | `WAREHOUSE_DOOR_EVENT` | `barnDoorState`, `triggerType` | Lid opened or closed. `PET_IDENTIFY` means a pet's tag opened it. |
 | `PET_IDENTIFY_EVENT` | `rfid`, `type` NEAR or LEAVE | A pet's tag came into range or left (One RFID). |
 | `ERROR_EVENT` | `errorCode` | 2032 is the door being blocked from closing (observed once). Other codes unknown. |

@@ -82,6 +82,15 @@ CLOCK_SLOW_HOLD_MAX_SECS = 3600
 # time almost instantly (a Reddit user measured ~0.13s) but not literally
 # instantly, so a meal right at the edge of the jump is treated as inside it.
 CLOCK_HOLD_SLACK_SECS = 5
+# A slow clock is only held for meals the feeder has NOT fed yet (PR #32, fedstar).
+# A feeder that loses the broker reboots and can restore a clock saved earlier
+# (reported on four Granaries, 2026-12-04: rebooted at 08:09, all back at 07:30),
+# so a meal it already fed lies ahead of its clock again, and holding the
+# correction lets it feed that meal a second time. A meal counts as fed when a
+# dispense with its planId was recorded, from a couple of minutes early (a fast
+# clock) to as late as a held slow clock can make it.
+SERVED_EARLY_SECS = 120
+SERVED_LATE_SECS = CLOCK_SLOW_HOLD_MAX_SECS + 900
 
 # Cloud-style time sync (OBSERVED 2026-10-09 on a One RFID, fw 3.0.72): the real
 # cloud sends the feeder an unprompted NTP_SYNC on connect, the feeder acks it
@@ -2276,11 +2285,17 @@ async def _ack_grain_output(serial: str, event_topic: str, data: dict) -> None:
             pending_at = _pending_manual_feed.pop(serial, None)
             source = "manual" if pending_at and (_time.time() - pending_at) <= _MANUAL_FEED_WINDOW_SECS else "scheduled"
             # The feeder says itself when it can (OBSERVED on a Granary: type 1 for a
-            # scheduled feed, 2 for Feed Now), which beats the timing guess above.
-            if data.get("type") in (1, 2):
+            # scheduled feed, 2 for Feed Now, and on a camera Granary 3 for the button
+            # on the feeder), which beats the timing guess above.
+            if data.get("type") in (1, 2, 3):
                 source = "scheduled" if data["type"] == 1 else "manual"
             _storage.record_intake(serial, portions)
-            _storage.log_feeder_event(serial, "food_dispensed", portions=portions, extra={"source": source})
+            extra = {"source": source}
+            # The plan that fired it (OBSERVED on every scheduled One RFID and Granary
+            # feed captured), so the clock hold knows which meal was already fed.
+            if data.get("planId") is not None:
+                extra["plan_id"] = data["planId"]
+            _storage.log_feeder_event(serial, "food_dispensed", portions=portions, extra=extra)
             _storage.save_device(serial, {"last_fed_ts": int(_time.time())})
             asyncio.ensure_future(_publish_ha_state(serial))
             device_cfg = _storage.get_devices().get(serial, {})
@@ -2914,6 +2929,11 @@ def _scheduled_times_between(serial: str, start: float, end: float) -> list:
     """Epoch seconds of every enabled scheduled feed with start < time <= end.
     Plans store executionTime as UTC HH:MM and repeatDay as 1=Mon..7=Sun, the
     same convention the Next Meal sensor and the missed-feed alert use."""
+    return [ts for ts, _ in _scheduled_feeds_between(serial, start, end)]
+
+
+def _scheduled_feeds_between(serial: str, start: float, end: float) -> list:
+    """Like _scheduled_times_between, as (epoch seconds, plan) pairs."""
     import datetime as _dt
     import storage as _storage
     if end <= start:
@@ -2934,9 +2954,23 @@ def _scheduled_times_between(serial: str, start: float, end: float) -> list:
             if day.weekday() + 1 in repeat_day:
                 ts = _dt.datetime(day.year, day.month, day.day, h, m, tzinfo=_dt.timezone.utc).timestamp()
                 if start < ts <= end and not _storage.occurrence_skipped(plan, ts):
-                    out.append(ts)
+                    out.append((ts, plan))
             day += _dt.timedelta(days=1)
-    return sorted(out)
+    return sorted(out, key=lambda f: f[0])
+
+
+def _served_feed_times(serial: str, feeds: list, now: float) -> set:
+    """The times among feeds ((time, plan) pairs) the feeder already reported
+    dispensing. Matched by planId only: a dispense without one can be a press of the
+    feeder's own button, and taking that for the meal would skip the real one."""
+    import storage as _storage
+    if not feeds:
+        return set()
+    dispenses = [(e.get("ts", 0) / 1000, str(e["plan_id"])) for e in _storage.get_feeder_log(serial, 200)
+                 if e.get("type") == "food_dispensed" and e.get("plan_id") is not None]
+    return {t for t, plan in feeds
+            if any(pid == str(plan.get("planId")) and t - SERVED_EARLY_SECS <= d <= min(now, t + SERVED_LATE_SECS)
+                   for d, pid in dispenses)}
 
 
 def _fmt_feed_time(epoch: float) -> str:
@@ -2946,14 +2980,22 @@ def _fmt_feed_time(epoch: float) -> str:
 
 def _clock_hold_reason(serial: str, offset: int, now: float):
     """Why a time correction should wait, or None if it is safe to jump now.
-    offset > 0 means the device clock is slow. Returns (reason, meal_times)."""
+    offset > 0 means the device clock is slow. Returns (reason, meal_times); for a
+    slow clock those are only the meals not fed yet."""
     import storage as _storage
     device_now = now - offset
     if offset > 0:
-        meals = _scheduled_times_between(serial, device_now - CLOCK_HOLD_SLACK_SECS, now + CLOCK_HOLD_SLACK_SECS)
+        feeds = _scheduled_feeds_between(serial, device_now - CLOCK_HOLD_SLACK_SECS, now + CLOCK_HOLD_SLACK_SECS)
+        served = _served_feed_times(serial, feeds, now)
+        meals = [t for t, _ in feeds if t not in served]
         if meals:
             return ("a scheduled feed at %s falls inside the %ds jump and would be skipped"
                     % (", ".join(_fmt_feed_time(x) for x in meals), offset)), meals
+        if served:
+            _ntp_logger.info("CLOCK OFF %+ds on %s... (%s): the %s feed inside the jump was already dispensed, "
+                             "so the correction is not held (holding it would feed it again)",
+                             offset, serial[:6], _device_name(serial),
+                             ", ".join(_fmt_feed_time(x) for x in sorted(served)))
         return None, []
     meals = _scheduled_times_between(serial, now - CLOCK_HOLD_SLACK_SECS, device_now + CLOCK_HOLD_SLACK_SECS)
     if meals:
