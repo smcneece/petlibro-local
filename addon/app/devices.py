@@ -349,7 +349,7 @@ def _mqtt_model(device_type: str) -> str:
 # went to a topic the feeder never listens on. The first guess comes from the
 # serial prefix, then from what was learned from the device's own messages
 # (saved with the device, so it also holds right after a restart).
-_PREFIX_WIRE_MODELS = {"AF03": "PLAF203"}
+_PREFIX_WIRE_MODELS = {"AF03": "PLAF203", "AF04": "PLAF108"}
 _WIRE_MODEL_RE = __import__("re").compile(r"^[A-Z0-9]{4,12}$")
 _wire_model: dict[str, str] = {}
 
@@ -433,6 +433,32 @@ def _granary_settings_bundle(serial: str, overrides: dict) -> dict:
     confirmed to work fine. Matching the observed pattern here rather than
     assuming a partial update also works for this device."""
     state = _state.get(serial, {})
+    import storage as _storage
+    cfg = {**_storage.get_devices().get(serial, {}), "serial": serial}
+    from device_types.feeders import granary as _granary
+    if _granary.is_air(cfg):
+        # The Air (PLAF108) vendor app only ever sent the light settings, always
+        # together with the stored light hours (proxy capture, 2026-11-21), and has
+        # no volume or Buttons Lock to send.
+        unsupported = set(overrides) - {"lightSwitch"}
+        if unsupported:
+            raise RuntimeError(f"{', '.join(sorted(unsupported))} is not supported by this feeder")
+        start = cfg.get("light_start_time") or "08:00"
+        end = cfg.get("light_end_time") or "20:00"
+        aging = state.get("lightAgingType", 1)
+        air_bundle = {
+            "lightSwitch":          overrides.get("lightSwitch", state.get("lightSwitch", True)),
+            "lightAgingType":       aging,
+            "lightingStartTime":    start,
+            "lightingStartTimeUtc": _local_hhmm_to_utc(start),
+            "lightingEndTime":      end,
+            "lightingEndTimeUtc":   _local_hhmm_to_utc(end),
+            "filterLedSwitch":      True,
+        }
+        if aging == 2:
+            # Scheduled light: the capture also carried the window length in minutes.
+            air_bundle["lightingTimes"] = _minutes_between(start, end)
+        return air_bundle
     bundle = {
         "volume":                state.get("volume", 50),
         "audioUrl":               state.get("audioUrl", ""),
@@ -2433,7 +2459,8 @@ def _local_hhmm_to_utc(hhmm: str, fallback_tz: str = "") -> str:
 def _format_local_time(ts_ms: int) -> str:
     import datetime as _dt
     import storage as _storage
-    tz_name = _storage.get_settings().get("feeder_timezone", "")
+    settings = _storage.get_settings()
+    tz_name = settings.get("feeder_timezone", "")
     dt = _dt.datetime.fromtimestamp(ts_ms / 1000, tz=_dt.timezone.utc)
     if tz_name:
         try:
@@ -2443,6 +2470,8 @@ def _format_local_time(ts_ms: int) -> str:
             dt = dt.astimezone()
     else:
         dt = dt.astimezone()
+    if settings.get("time_format") == "24":   # issue #33
+        return dt.strftime("%H:%M:%S")
     return dt.strftime("%I:%M:%S %p").lstrip("0")
 
 
@@ -2478,6 +2507,7 @@ def _send_eating_notification(key: str, pet_cfg: dict, msg: str) -> None:
         "notify_bell":   pet_cfg.get("notify_bell", True),
         "notify_email":  pet_cfg.get("notify_email", True),
         "notify_mobile": pet_cfg.get("notify_mobile", False),
+        "notify_push":   pet_cfg.get("notify_push", True),
     }
     notif_id = f"petlibro_local_{key[:8]}_eating_{int(_time.time())}"
     asyncio.ensure_future(_notif.fire_notification(f"Petlibro Local: {msg}", msg, _storage.get_settings(),
@@ -2616,6 +2646,7 @@ async def _handle_fountain_drink(serial: str, data: dict) -> None:
                     "notify_bell":   pet_cfg.get("notify_bell", True),
                     "notify_email":  pet_cfg.get("notify_email", True),
                     "notify_mobile": pet_cfg.get("notify_mobile", False),
+                    "notify_push":   pet_cfg.get("notify_push", True),
                 }
                 notif_id = f"petlibro_local_{(pet_id or serial)[:8]}_drink_{int(_time.time())}"
                 await _notif.fire_notification(title, msg, _storage.get_settings(), notify_cfg,
@@ -3248,6 +3279,7 @@ async def _offline_watchdog():
                         "notify_bell":   pet.get("notify_bell",   True),
                         "notify_email":  pet.get("notify_email",  True),
                         "notify_mobile": pet.get("notify_mobile", False),
+                        "notify_push":   pet.get("notify_push",   True),
                     }
                     notif_id = f"petlibro_local_{pet_id[:8]}_no_eat"
                     asyncio.ensure_future(

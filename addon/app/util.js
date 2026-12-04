@@ -185,6 +185,12 @@ function _portionRange(device) {
   return Array.from({ length: max }, (_, i) => i + 1);
 }
 
+// Air Smart Feeder (PLAF108, serial AF04), handled as a Granary. Its only setting is the
+// light: no volume and no Buttons Lock (mirrors granary.is_air in device_types).
+function isAirFeeder(device) {
+  return (device?.serial || "").toUpperCase().startsWith("AF04") || device?.wire_model === "PLAF108";
+}
+
 function fmtPortions(n, gramsPerPortion, unit) {
   if (unit === "cup") return fmtCups(n);
   if (unit === "ml") return `${Math.round(n * FEED_ML_PER_PORTION * 10) / 10} ml`;
@@ -221,8 +227,35 @@ function fmtDuration(secs) {
   return m > 0 ? `${m}m${String(s).padStart(2, "0")}s` : `${s}s`;
 }
 
+// 12 or 24-hour times (issue #33): the Time Format chosen in Settings, or on Auto the one
+// in the user's Home Assistant profile, with the same rule HA uses for its automatic
+// choices. Like theme.js, this reads HA's page (ingress is on the same origin). In Docker,
+// or anywhere outside HA, Auto goes by the browser's own locale.
+let _use24Cache = {};
+function use24Hour() {
+  const chosen = _settings?.time_format;
+  if (chosen === "24" || chosen === "12") return chosen === "24";
+  let format = "system", language;
+  try {
+    const locale = window.parent !== window && window.parent.document.querySelector("home-assistant")?.hass?.locale;
+    if (locale) { format = locale.time_format; language = locale.language; }
+  } catch {}   // not inside HA
+  if (format === "24") return true;
+  if (format === "12") return false;
+  const lang = format === "language" ? language : undefined;
+  const key = lang || "";
+  if (!(key in _use24Cache)) {
+    let sample;
+    try { sample = new Date(2023, 0, 1, 22, 0).toLocaleTimeString(lang); }
+    catch { sample = new Date(2023, 0, 1, 22, 0).toLocaleTimeString(); }
+    _use24Cache[key] = !sample.includes("10");
+  }
+  return _use24Cache[key];
+}
+
 function fmtTime(ts) {
-  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return new Date(ts).toLocaleTimeString(undefined,
+    { hour: "2-digit", minute: "2-digit", hourCycle: use24Hour() ? "h23" : "h12" });
 }
 
 function fmtDate(ts) {
@@ -234,12 +267,10 @@ function fmtDate(ts) {
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 
-function fmtTime12(hhmm) {
+function fmtClockTime(hhmm) {
   if (!hhmm) return "--";
   const [h, m] = hhmm.split(":").map(Number);
-  const ampm = h < 12 ? t("time.am") : t("time.pm");
-  const h12 = h % 12 || 12;
-  return `${h12}:${String(m).padStart(2, "0")} ${ampm}`;
+  return _fmtClock(h, m);
 }
 
 // The feeder's FEEDING_PLAN_SERVICE executionTime field is always UTC,
@@ -349,7 +380,8 @@ function housingDaysRemaining(d) {
   if (ts == null) return null;
   return Math.ceil((ts + interval * 86400000 - Date.now()) / 86400000);
 }
-function _fmt12h(h, m) {
+function _fmtClock(h, m) {
+  if (use24Hour()) return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
   const ampm = h >= 12 ? t("time.pm") : t("time.am");
   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${ampm}`;
 }
@@ -372,7 +404,7 @@ function nextMealLabel(plans) {
       if (off === 0 && h * 60 + m <= nowMin) continue;
       const at = new Date(day); at.setHours(h, m, 0, 0);
       if (typeof plan.skipEndTime === "number" && at.getTime() < plan.skipEndTime) continue;
-      return _fmt12h(h, m);
+      return _fmtClock(h, m);
     }
   }
   return null;

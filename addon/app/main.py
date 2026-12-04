@@ -15,6 +15,7 @@ import devices
 import ha_api
 import mosquitto
 import mqtt_broker
+import notifications
 import polar_control
 import storage
 
@@ -24,7 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-VERSION = "2026.12.1"
+VERSION = "2026.12.2"
 
 # Deployment mode (PR #21, MikeFez). As a Home Assistant add-on the Supervisor
 # injects SUPERVISOR_TOKEN and ingress fronts the UI. A standalone Docker container
@@ -36,6 +37,7 @@ _AUTH_COOKIE = "pl_auth"
 
 # Credential capture state
 _capture_state: dict = {"status": "idle", "result": {}}
+_restore_task = None   # restarting Mosquitto after a capture
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
@@ -630,14 +632,29 @@ async def handle_api_login(request):
 
 async def handle_api_settings_get(request):
     return web.json_response({
-        **storage.get_settings(),
+        **storage.get_settings(include_env_fallback=False),
         "env_managed": storage.env_managed_settings(),
+        "env_fallback": storage.env_fallback_settings(),
     })
+
+
+async def handle_api_notify_test(request):
+    """Send a test message through the push (ntfy or webhook) channel."""
+    sent, reason = await notifications.send_push(
+        "Petlibro Local: test notification",
+        "If you can read this, push notifications work.",
+        storage.get_settings(), "petlibro_local_test")
+    return web.json_response({"ok": sent, "error": reason})
 
 
 async def handle_api_settings_post(request):
     try:
         data = await request.json()
+        url = str(data.get("notify_push_url") or "").strip()
+        if url and not notifications.push_configured({"notify_push_url": url}):
+            return web.Response(status=400, text="The push URL must start with http:// or https://")
+        if data.get("notify_push_format") not in (None, "", "ntfy", "webhook"):
+            return web.Response(status=400, text="The push format must be ntfy or webhook")
         result = storage.save_settings(data)
         settings = storage.get_settings()
         devices.configure(
@@ -657,7 +674,8 @@ async def handle_api_settings_post(request):
             _LOGGER.info("MQTT connection test: OK")
         else:
             _LOGGER.warning("MQTT connection test: FAILED — check host, port, username, password")
-        return web.json_response({**result, "mqtt_ok": mqtt_ok})
+        return web.json_response({**result, "mqtt_ok": mqtt_ok,
+                                  "env_fallback": storage.env_fallback_settings()})
     except Exception:
         _LOGGER.exception("Failed to save settings")
         return web.Response(status=400, text="Bad request")
@@ -673,10 +691,20 @@ async def handle_api_capture_start(request):
 
     _capture_state = {"status": "capturing", "result": {}}
 
+    async def _restore(restart: bool):
+        try:
+            if restart:
+                _LOGGER.info("Restarting Mosquitto")
+                await mosquitto.start_mosquitto()
+        finally:
+            devices.suppress_alerts(False)
+
     async def _run_capture():
-        global _capture_state
+        global _capture_state, _restore_task
         mosquitto_was_stopped = False
         try:
+            if _restore_task is not None and not _restore_task.done():
+                await asyncio.wait({_restore_task})   # the last capture's restart
             devices.suppress_alerts(True)
             # As an add-on, port 1883 is freed by stopping the Mosquitto add-on
             # through the Supervisor. Standalone there is no Supervisor, so the
@@ -711,10 +739,11 @@ async def handle_api_capture_start(request):
             _LOGGER.exception("Capture flow error")
             _capture_state = {"status": "error", "result": {}}
         finally:
-            if mosquitto_was_stopped:
-                _LOGGER.info("Restarting Mosquitto")
-                await mosquitto.start_mosquitto()
-            devices.suppress_alerts(False)
+            # The setup screen resets the capture as soon as it has the result, which
+            # cancels this task. Shielded, so that can't cut the Mosquitto restart short
+            # or leave alerts suppressed (issue #34).
+            _restore_task = asyncio.ensure_future(_restore(mosquitto_was_stopped))
+            await asyncio.shield(_restore_task)
 
     _capture_task = asyncio.ensure_future(_run_capture())
     return web.json_response({"status": "capturing"})
@@ -1127,6 +1156,7 @@ def main():
     app.router.add_post("/api/login",                    handle_api_login)
     app.router.add_get("/api/settings",                  handle_api_settings_get)
     app.router.add_post("/api/settings",                 handle_api_settings_post)
+    app.router.add_post("/api/notify/test",              handle_api_notify_test)
 
     app.router.add_post("/api/capture/start",            handle_api_capture_start)
     app.router.add_get("/api/capture/status",            handle_api_capture_status)

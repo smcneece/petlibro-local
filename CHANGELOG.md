@@ -3,6 +3,14 @@
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
 ## Unreleased
+- Fixed: Auto Setup could get stuck after finding the device if anything else on your network connected to MQTT at the same time, such as a PC agent or a phone app (issue #34, reported by Peter1994). Mosquitto also stayed stopped while it was stuck, so other devices went offline. Other clients are now ignored, without errors in the log
+- Times now follow the 12 or 24-hour format in your Home Assistant profile: feeding schedules, device cards and activity logs (issue #33, suggested by Peter1994). Outside Home Assistant, for example in Docker, they follow your browser. You can also pick one under Settings > Units, which notifications then use too
+- New: Air Smart Feeder (PLAF108, serial starting AF04), beta (contributed by vggonz, PR #29). Feed Now, feeding schedules and the light have run on a real feeder for several days. It's added as a Granary. It has no volume or Buttons Lock, and no power alerts yet. Details in docs/devices.md
+- New: alerts without Home Assistant (contributed by vggonz, PR #30). Settings > Notifications can now send alerts straight to an ntfy topic or a webhook. It's off until you enter a URL, and each device and pet has a Push switch for it
+- New guide for OpenWrt routers: the DNS override and the firewall rules that keep devices on your local broker (contributed by vggonz, PR #31). See docs/openwrt.md
+- New tool: tools/replay_capture.py plays a device against your own broker, to test a model without the real device (contributed by vggonz, PR #29)
+
+## 2026.12.1
 - Fixed: a feeder could feed the same meal twice after a short Mosquitto outage soon after a meal, for example a Home Assistant host reboot or a Mosquitto update (contributed by fedstar, PR #32). A feeder that loses the broker reboots and can come back with its clock set to before the meal it just fed. Petlibro Local took that meal for one still to come and held off correcting the clock, so the feeder fed it again. It now corrects the clock right away when the feeder already reported that meal; a meal not fed yet is still protected as before. If Mosquitto stays down until the feeder's clock reaches the meal again, it can still feed twice
 - A feed from the button on the feeder is now labeled Manual instead of Scheduled in the activity log, the Food dispensed notification and Last Feed Result (seen on the camera Granary)
 

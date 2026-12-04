@@ -275,11 +275,28 @@ function renderSettings() {
       if (opt.value === (_settings.units || "auto")) { opt.selected = true; break; }
     }
   }
+  const timeFmtSel = document.getElementById("s-time-format");
+  if (timeFmtSel) timeFmtSel.value = _settings.time_format || "auto";
   const bellCb = document.getElementById("s-notify-bell");
   if (bellCb) bellCb.checked = _settings.notify_bell_enabled !== false;
 
   const emailTo = document.getElementById("s-notify-email-to");
   if (emailTo) emailTo.value = _settings.notify_email_to || "";
+
+  // A blank push field falls back to a NOTIFY_PUSH_* environment variable, so say so.
+  const envFallback = _settings.env_fallback || [];
+  const pushFields = {notify_push_url: "s-notify-push-url", notify_push_format: "s-notify-push-format", notify_push_token: "s-notify-push-token"};
+  for (const [key, id] of Object.entries(pushFields)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.value = _settings[key] || "";
+    if (el.tagName === "INPUT") {
+      el.dataset.defaultPh = el.dataset.defaultPh ?? el.placeholder;
+      el.placeholder = envFallback.includes(key) ? t("settings.push_from_env") : el.dataset.defaultPh;
+    }
+  }
+  const pushEnvNote = document.getElementById("push-env-note");
+  if (pushEnvNote) pushEnvNote.style.display = envFallback.length ? "" : "none";
 
   _populateNotifyDropdowns();
 
@@ -309,11 +326,15 @@ async function saveSettings(fromTab) {
     mqtt_pass: document.getElementById("s-mqtt-pass").value,
     language: document.getElementById("s-language").value,
     units: document.getElementById("s-units").value,
+    time_format: document.getElementById("s-time-format")?.value || "auto",
     feeder_timezone: document.getElementById("s-feeder-tz")?.value || "America/Denver",
     notify_bell_enabled: document.getElementById("s-notify-bell")?.checked !== false,
     notify_email_service: document.getElementById("s-notify-email-service")?.value || "",
     notify_email_to: (document.getElementById("s-notify-email-to")?.value || "").trim(),
     notify_mobile_default_service: document.getElementById("s-notify-mobile-service")?.value || "",
+    notify_push_url: (document.getElementById("s-notify-push-url")?.value || "").trim(),
+    notify_push_format: document.getElementById("s-notify-push-format")?.value || "",
+    notify_push_token: (document.getElementById("s-notify-push-token")?.value || "").trim(),
     local_audio_base_url: (document.getElementById("s-local-audio-base-url")?.value || "").trim(),
   };
   const statusEl = document.getElementById("mqtt-status");

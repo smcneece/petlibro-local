@@ -91,8 +91,8 @@ function polarCardStats(d) {
     const lf = new Date(d.last_fed_ts * 1000);
     const diffH = (new Date() - lf) / 3600000;
     const label = diffH < 1 ? t("time.ago_minutes", { n: Math.round(diffH * 60) })
-      : diffH < 24 ? _fmt12h(lf.getHours(), lf.getMinutes())
-      : t(_WDAY_KEYS[lf.getDay()]) + " " + _fmt12h(lf.getHours(), lf.getMinutes());
+      : diffH < 24 ? _fmtClock(lf.getHours(), lf.getMinutes())
+      : t(_WDAY_KEYS[lf.getDay()]) + " " + _fmtClock(lf.getHours(), lf.getMinutes());
     lastFed = `<div class="card-stat"><div class="stat-label">${t("card.last_fed")}</div><div class="stat-value">${escHtml(label)}</div></div>`;
   }
   return `

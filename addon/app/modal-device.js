@@ -250,6 +250,7 @@ function buildOverviewTab(device) {
     const lightOn    = !!device.lightSwitch;
     const lockOn     = !!device.disableHardwareButton;
     const volume     = device.volume ?? 50;
+    const air        = isAirFeeder(device);
     return `<div class="detail-stats">
       <div class="detail-stat" style="padding:8px 14px">
         <div class="detail-stat-label">${t("overview.food_level")}</div>
@@ -275,15 +276,15 @@ function buildOverviewTab(device) {
         <span class="toggle-label">${t("overview.light")}</span>
         <button class="toggle-switch ${lightOn ? "sw-on" : "sw-off"}" id="ctrl-granary-light"></button>
       </div>
-      <div class="toggle-row">
+      ${air ? "" : `<div class="toggle-row">
         <span class="toggle-label">${t("overview.buttons_lock")}</span>
         <button class="toggle-switch ${lockOn ? "sw-on" : "sw-off"}" id="ctrl-granary-lock"></button>
-      </div>
+      </div>`}
     </div>
-    <div class="form-row" style="margin-top:8px">
+    ${air ? "" : `<div class="form-row" style="margin-top:8px">
       <label class="form-label">${t("overview.volume")}</label>
       <input class="form-input" id="feeder-granary-volume" type="number" min="0" max="100" value="${volume}">
-    </div>`;
+    </div>`}`;
   }
 
   return `<div class="detail-stats">
@@ -868,7 +869,7 @@ function buildScheduleTab(plans) {
     const portions = plan.grainNum || 1;
     const sound = plan.enableAudio ? ` · ${t("schedule.sound_times", {n: plan.audioTimes||1})}` : "";
     return `<div class="sched-row${enabled?"":' disabled'}" data-idx="${i}">
-      <div class="sched-time">${escHtml(fmtTime12(_utcToLocal(plan.executionTime||"00:00")))}</div>
+      <div class="sched-time">${escHtml(fmtClockTime(_utcToLocal(plan.executionTime||"00:00")))}</div>
       <div class="sched-meta">${escHtml(dayLabel)} · ${escHtml(fmtPortions(portions, _currentDevice?.calibrated_grams_per_portion, _currentDevice?.feed_unit))}${escHtml(sound)}${skipped ? ` · <span style="color:var(--pl-warning)">${t(_skipLabelKey(plan))}</span>` : ""}</div>
       <div class="sched-actions">
         ${skipped || _nextOccurrenceDayOffset(plan) !== null ? `<button class="sched-skip-btn" data-idx="${i}" title="${t(skipped ? "schedule.undo_skip" : "schedule.skip_today")}" style="background:none;border:1px solid ${skipped ? "var(--pl-warning)" : "var(--pl-border)"};border-radius:6px;cursor:pointer;padding:3px 8px;font-size:12px;line-height:1.2;color:${skipped ? "var(--pl-warning)" : "var(--pl-text)"}">${t(skipped ? "schedule.undo_btn" : "schedule.skip_btn")}</button>` : ""}
@@ -1245,6 +1246,10 @@ function buildNotificationsTab(device) {
     <div class="toggle-row">
       <span class="toggle-label">${t("notif.mobile")}</span>
       <input type="checkbox" class="notif-check" id="nchan-mobile" ${device.notify_mobile ? "checked" : ""}>
+    </div>
+    <div class="toggle-row">
+      <span class="toggle-label">${t("notif.push")}</span>
+      <input type="checkbox" class="notif-check" id="nchan-push" ${device.notify_push !== false ? "checked" : ""}>
     </div>
   </div>
   <div id="nchan-email-section" style="${device.notify_email !== false ? "" : "display:none"}">
@@ -1810,6 +1815,7 @@ function wireDeviceTabHandlers(tabName) {
           notify_email: document.getElementById("nchan-email")?.checked !== false,
           notify_email_address: (document.getElementById("nchan-email-addr")?.value || "").trim(),
           notify_mobile: !!document.getElementById("nchan-mobile")?.checked,
+          notify_push: document.getElementById("nchan-push")?.checked !== false,
           notify_mobile_service: document.getElementById("nchan-mobile-svc")?.value || "",
           ...(battLowEl ? { battery_low_pct: Math.max(0, Math.min(99, parseInt(battLowEl.value) || 0)) } : {}),
         };

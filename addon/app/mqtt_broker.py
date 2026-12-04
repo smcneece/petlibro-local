@@ -15,6 +15,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CAPTURE_PORT = 1883
 CAPTURE_TIMEOUT = 60
+MAX_CONNECT_BYTES = 8192   # a Petlibro CONNECT is a few hundred bytes
 
 
 def _decode_varint(data: bytes, offset: int) -> tuple[int, int]:
@@ -56,7 +57,7 @@ def _parse_connect(data: bytes) -> dict | None:
         if proto_name not in ("MQTT", "MQIsdp"):
             return None
 
-        _proto_level = data[offset]
+        proto_level = data[offset]
         offset += 1
 
         connect_flags = data[offset]
@@ -67,10 +68,16 @@ def _parse_connect(data: bytes) -> dict | None:
         has_will = bool(connect_flags & 0x04)
 
         offset += 2  # keepalive
+        if proto_level >= 5:   # MQTT 5 has a properties block here
+            props, offset = _decode_varint(data, offset)
+            offset += props
 
         client_id, offset = _decode_utf8(data, offset)
 
         if has_will:
+            if proto_level >= 5:
+                props, offset = _decode_varint(data, offset)
+                offset += props
             _, offset = _decode_utf8(data, offset)
             _, offset = _decode_bytes(data, offset)
 
@@ -84,9 +91,22 @@ def _parse_connect(data: bytes) -> dict | None:
             password = pwd_bytes.decode("utf-8", errors="replace")
 
         return {"client_id": client_id, "username": username, "password": password}
-    except Exception:
-        _LOGGER.exception("Failed to parse CONNECT packet")
+    except Exception as exc:
+        _LOGGER.info("Capture: ignoring a CONNECT that could not be read (%s)", exc)
         return None
+
+
+def _connect_size(data: bytes) -> int | None:
+    """Full size of the CONNECT packet that starts data: None while its length hasn't
+    fully arrived, -1 if this isn't an MQTT CONNECT at all (TLS, a browser...)."""
+    if data[0] != 0x10:
+        return -1
+    size = 0
+    for i, byte in enumerate(data[1:5]):
+        size += (byte & 0x7F) << (7 * i)
+        if not byte & 0x80:
+            return 2 + i + size
+    return None if len(data) < 5 else -1
 
 
 CONNACK_ACCEPTED = bytes([0x20, 0x02, 0x00, 0x00])
@@ -101,26 +121,42 @@ def _is_petlibro(client_id: str) -> bool:
 
 
 class _CaptureProtocol(asyncio.Protocol):
-    def __init__(self, result_future: asyncio.Future, known_serials: frozenset[str] = frozenset()):
+    def __init__(self, result_future: asyncio.Future, known_serials: frozenset[str] = frozenset(),
+                 open_transports: set | None = None):
         self._future = result_future
         self._known_serials = known_serials
+        self._open = open_transports if open_transports is not None else set()
         self._buf = b""
+        self._handled = False
         self._transport = None
 
     def connection_made(self, transport):
         self._transport = transport
+        self._open.add(transport)
         peer = transport.get_extra_info("peername")
         _LOGGER.info("Capture: connection from %s", peer)
 
     def data_received(self, data: bytes):
-        self._buf += data
-        if len(self._buf) < 2:
+        if self._handled:
             return
-        creds = _parse_connect(self._buf)
-        if creds is not None:
+        self._buf += data
+        size = _connect_size(self._buf)
+        if size == -1 or (size or 0) > MAX_CONNECT_BYTES:
+            _LOGGER.info("Capture: skipping a client that isn't a Petlibro device — still waiting...")
+            self._handled = True
+            self._transport.close()
+            return
+        if size is None or len(self._buf) < size:
+            return   # the rest of the packet is still on its way
+        self._handled = True
+        creds = _parse_connect(self._buf[:size])
+        if creds is None:
+            self._transport.close()
+        else:
             client_id = creds.get("client_id", "")
-            # Always send CONNACK so the device doesn't error out
-            self._transport.write(CONNACK_ACCEPTED)
+            # Always send a device CONNACK so it doesn't error out
+            if _is_petlibro(client_id):
+                self._transport.write(CONNACK_ACCEPTED)
             self._transport.close()
 
             if not _is_petlibro(client_id) or not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", client_id):
@@ -154,6 +190,7 @@ class _CaptureProtocol(asyncio.Protocol):
                 self._future.set_result(creds)
 
     def connection_lost(self, exc):
+        self._open.discard(self._transport)
         if exc:
             _LOGGER.debug("Capture: connection lost: %s", exc)
 
@@ -170,13 +207,14 @@ async def capture_credentials(timeout_seconds: int = CAPTURE_TIMEOUT, known_seri
     result: asyncio.Future = loop.create_future()
     deadline = loop.time() + timeout_seconds
     server = None
+    open_transports: set = set()
     known_serials = frozenset(s.upper() for s in known_serials)
 
     # Retry until port is free -- Mosquitto can take several seconds to release it
     while loop.time() < deadline:
         try:
             server = await loop.create_server(
-                lambda: _CaptureProtocol(result, known_serials),
+                lambda: _CaptureProtocol(result, known_serials, open_transports),
                 host="0.0.0.0",
                 port=CAPTURE_PORT,
             )
@@ -205,5 +243,13 @@ async def capture_credentials(timeout_seconds: int = CAPTURE_TIMEOUT, known_seri
         return {}
     finally:
         server.close()
-        await server.wait_closed()
+        # wait_closed() waits for every connection, so one other client that stays
+        # connected kept Auto Setup (and the Mosquitto restart after it) from ever
+        # finishing (issue #34). Drop whatever is still open first.
+        for transport in list(open_transports):
+            transport.abort()
+        try:
+            await asyncio.wait_for(server.wait_closed(), timeout=3)
+        except asyncio.TimeoutError:
+            _LOGGER.warning("Capture broker was slow to close; continuing")
         _LOGGER.info("Capture broker stopped")
