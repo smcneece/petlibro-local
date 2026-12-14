@@ -413,6 +413,22 @@ def set_feeding_plans_tz_basis(serial: str, tz_basis: dict):
     _save(data)
 
 
+def get_ha_plan_ids(serial: str) -> list:
+    """Plan ids whose Home Assistant entities were last published for a device, so a
+    plan deleted while the add-on was stopped still has its entities removed."""
+    return list(_load().get("_ha_plan_ids", {}).get(serial, []))
+
+
+def set_ha_plan_ids(serial: str, plan_ids: list):
+    data = _load()
+    ids = data.setdefault("_ha_plan_ids", {})
+    if plan_ids:
+        ids[serial] = list(plan_ids)
+    else:
+        ids.pop(serial, None)
+    _save(data)
+
+
 # ── Feeder activity log ───────────────────────────────────────────────────────
 
 def log_feeder_event(serial: str, event_type: str, portions: int = 0, extra: dict | None = None):

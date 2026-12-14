@@ -38,6 +38,8 @@ Petlibro Local automatically publishes MQTT discovery messages so Home Assistant
 | Last Fed | Sensor | Timestamp of the last dispense or detected eating session |
 | Last Eating Duration | Sensor | Duration in seconds of the last qualifying feeder door session, RFID or manual |
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding. Goes to unknown when there is none (schedules paused, or every plan disabled or deleted) |
+| Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
+| Schedule *time* Skip Next | Button | One per feeding plan. Skips that plan's next feeding, like its Skip button in the Schedule tab. Does nothing while the plan is already skipped or disabled, so pressing twice can't skip two meals; undo a skip in the Schedule tab |
 | Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |
@@ -56,7 +58,9 @@ The binary sensors above are the feeder's alert conditions (`device_class: probl
 
 **Display Icon and Display Animation** show the last thing sent from this app. If you also change the display in the Petlibro app, these entities cannot know, since the feeder does not report which icon or animation is on screen. An unsaved drawing sent from the Icon Editor shows as No icon, because it is not one of the select's options. Save it as an icon to make it selectable.
 
-Display hours, sound hours and the schedule pause and skip controls are in the app's web UI only; they are not Home Assistant entities yet.
+**Schedule entities** appear and disappear as you add and delete plans in the Schedule tab, and keep their entity IDs when you edit a plan's time, since they follow the plan's id. A new or renamed plan's entity name uses the 12 or 24-hour clock chosen under Settings > Units. Pausing all schedules leaves each plan's switch showing its own setting; the plans just don't run until you resume.
+
+Display hours, sound hours and pausing all schedules are in the app's web UI only; they are not Home Assistant entities yet.
 
 ## Granary Smart Feeder
 
@@ -72,6 +76,8 @@ Display hours, sound hours and the schedule pause and skip controls are in the a
 | Last Fed | Sensor | Timestamp of the last dispense |
 | Last Feed Result | Sensor | How the last feed went: OK, Short (less came out than asked), Failed (nothing came out) or Busy (refused because the feeder was already dispensing). Attributes: portions dispensed and requested, error code, scheduled or manual, and the plan. Also on the One RFID |
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding |
+| Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
+| Schedule *time* Skip Next | Button | One per feeding plan. Skips that plan's next feeding, like its Skip button in the Schedule tab. Does nothing while the plan is already skipped or disabled, so pressing twice can't skip two meals; undo a skip in the Schedule tab |
 | Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |
