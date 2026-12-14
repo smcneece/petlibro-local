@@ -39,7 +39,7 @@ Back to the [README](../README.md).
 > **Tip:** If you're setting up battery devices around your home in general, not just this feeder, check out my other project, [Battery Sentinel](https://github.com/smcneece/battery-sentinel), a Home Assistant app for monitoring battery devices with an alert system, battery type lookup, and a lot more. Genuinely one of my favorite things I've built.
 
 ### Feeder Controls
-- Feed Now button: dispenses one portion immediately (pick up to 5 portions in the app)
+- Feed Now button: dispenses one portion immediately (pick up to 12 portions in the app)
 - Open Door: opens the feeder lid on demand (the feeder closes it automatically after its configured delay)
 - Volume: slider from 0-100 for the feeder's built-in speaker
 - All controls send directly to the device over local MQTT using the standard Petlibro service protocol
