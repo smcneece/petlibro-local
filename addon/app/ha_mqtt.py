@@ -209,7 +209,7 @@ def cleaning_days_left(cfg: dict, now: float | None = None):
 
 # Most portions one Feed Now may ask for, by device type (the web UI uses the same:
 # Granary 12, issue #14; One RFID 5 for its small bowl).
-MAX_FEED_PORTIONS = {"granary": 12, "one_rfid": 5}
+MAX_FEED_PORTIONS = {"granary": 12, "one_rfid": 12}
 
 
 def max_feed_portions(device_type: str) -> int:
