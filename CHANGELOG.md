@@ -9,6 +9,7 @@ For full release notes and details on each version, see the [GitHub Releases pag
 - New: alerts without Home Assistant (contributed by vggonz, PR #30). Settings > Notifications can now send alerts straight to an ntfy topic or a webhook. It's off until you enter a URL, and each device and pet has a Push switch for it
 - New guide for OpenWrt routers: the DNS override and the firewall rules that keep devices on your local broker (contributed by vggonz, PR #31). See docs/openwrt.md
 - New tool: tools/replay_capture.py plays a device against your own broker, to test a model without the real device (contributed by vggonz, PR #29)
+- One RFID: Feed Now and feeding schedules now allow up to 12 portions (1 cup) per meal instead of 5, the same limit as the Petlibro app
 
 ## 2026.12.1
 - Fixed: a feeder could feed the same meal twice after a short Mosquitto outage soon after a meal, for example a Home Assistant host reboot or a Mosquitto update (contributed by fedstar, PR #32). A feeder that loses the broker reboots and can come back with its clock set to before the meal it just fed. Petlibro Local took that meal for one still to come and held off correcting the clock, so the feeder fed it again. It now corrects the clock right away when the feeder already reported that meal; a meal not fed yet is still protected as before. If Mosquitto stays down until the feeder's clock reaches the meal again, it can still feed twice
