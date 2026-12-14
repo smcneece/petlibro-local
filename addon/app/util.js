@@ -181,7 +181,7 @@ function fmtCups(n) {
 // Portions offered for Feed Now and schedules. Granary feeders go to 12 (issue #14,
 // a dual-bowl feeder splits each meal in two); the OneRFID keeps its small bowl's 5.
 function _portionRange(device) {
-  const max = device?.device_type === "granary" ? 12 : 5;
+  const max = ["granary", "one_rfid"].includes(device?.device_type) ? 12 : 5;
   return Array.from({ length: max }, (_, i) => i + 1);
 }
 
