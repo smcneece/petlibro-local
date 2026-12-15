@@ -3,6 +3,7 @@
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
 ## Unreleased
+- Fixed: device card stats such as Next Meal and Last Fed were cut off on narrow cards. They now wrap onto a second row, on phones and computers alike
 - Fixed: Auto Setup could get stuck after finding the device if anything else on your network connected to MQTT at the same time, such as a PC agent or a phone app (issue #34, reported by Peter1994). Mosquitto also stayed stopped while it was stuck, so other devices went offline. Other clients are now ignored, without errors in the log
 - Times now follow the 12 or 24-hour format in your Home Assistant profile: feeding schedules, device cards and activity logs (issue #33, suggested by Peter1994). Outside Home Assistant, for example in Docker, they follow your browser. You can also pick one under Settings > Units, which notifications then use too
 - New: Air Smart Feeder (PLAF108, serial starting AF04), beta (contributed by vggonz, PR #29). Feed Now, feeding schedules and the light have run on a real feeder for several days. It's added as a Granary. It has no volume or Buttons Lock, and no power alerts yet. Details in docs/devices.md
