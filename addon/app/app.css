@@ -277,8 +277,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .card-stats { display: flex; gap: 10px; margin-top: 8px; }
-  .card-stat { display: flex; flex-direction: column; align-items: flex-start; }
+  /* Stats wrap onto a second row when the card is too narrow for all of them, so none are cut off. */
+  .card-stats { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
+  .card-stat { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
   .stat-label { font-size: 10px; color: var(--pl-subtext); text-transform: uppercase; letter-spacing: .04em; }
   .stat-value { font-size: 13px; font-weight: 600; color: var(--pl-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px; }
   .stat-value.accent { color: var(--pl-accent); }
