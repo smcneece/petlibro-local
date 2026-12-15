@@ -39,7 +39,7 @@ Petlibro Local automatically publishes MQTT discovery messages so Home Assistant
 | Last Eating Duration | Sensor | Duration in seconds of the last qualifying feeder door session, RFID or manual |
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding. Goes to unknown when there is none (schedules paused, or every plan disabled or deleted) |
 | Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
-| Schedule *time* Skip Next | Button | One per feeding plan. Skips that plan's next feeding, like its Skip button in the Schedule tab. Does nothing while the plan is already skipped or disabled, so pressing twice can't skip two meals; undo a skip in the Schedule tab |
+| Schedule *time* Skip Next | Switch | One per feeding plan. On skips that plan's next feeding and Off undoes the skip, like its Skip and Undo buttons in the Schedule tab. It turns itself off once the skipped feeding's day has passed. Turning it on again while it's already on changes nothing, so it can't skip two meals |
 | Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |
@@ -77,7 +77,7 @@ Display hours, sound hours and pausing all schedules are in the app's web UI onl
 | Last Feed Result | Sensor | How the last feed went: OK, Short (less came out than asked), Failed (nothing came out) or Busy (refused because the feeder was already dispensing). Attributes: portions dispensed and requested, error code, scheduled or manual, and the plan. Also on the One RFID |
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding |
 | Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
-| Schedule *time* Skip Next | Button | One per feeding plan. Skips that plan's next feeding, like its Skip button in the Schedule tab. Does nothing while the plan is already skipped or disabled, so pressing twice can't skip two meals; undo a skip in the Schedule tab |
+| Schedule *time* Skip Next | Switch | One per feeding plan. On skips that plan's next feeding and Off undoes the skip, like its Skip and Undo buttons in the Schedule tab. It turns itself off once the skipped feeding's day has passed. Turning it on again while it's already on changes nothing, so it can't skip two meals |
 | Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |

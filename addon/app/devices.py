@@ -1239,7 +1239,7 @@ def _ha_hour12() -> bool:
 
 
 async def _publish_ha_plans(client, serial: str, cfg: dict, state: dict, discovery: bool = False):
-    """Each feeding plan's Enabled switch and Skip Next button. With discovery,
+    """Each feeding plan's Enabled and Skip Next switches. With discovery,
     also (re)publishes their configs and removes those of deleted plans."""
     if client is None or cfg.get("device_type", "") not in ha_mqtt.SCHEDULE_FEEDER_TYPES:
         return
@@ -1257,8 +1257,8 @@ async def _publish_ha_plans(client, serial: str, cfg: dict, state: dict, discove
 
 
 async def _handle_ha_plan_command(serial: str, topic: str, payload: str):
-    """Enable/disable one feeding plan or skip its next run from Home Assistant,
-    the same change the Schedule tab's toggle and Skip button make."""
+    """Enable/disable one feeding plan, or skip or unskip its next run, from Home
+    Assistant: the same changes as the Schedule tab's toggle and Skip / Undo."""
     import copy
     import time as _t
     import storage as _storage
@@ -1280,21 +1280,26 @@ async def _handle_ha_plan_command(serial: str, topic: str, payload: str):
                 return
             plan["_enabled"] = cmd["enabled"]
             what = "enabled" if cmd["enabled"] else "disabled"
-        else:
-            # Pressing Skip Next while the plan is already skipped does nothing, so a
-            # double press can't skip a second meal. Undo the skip in the Schedule tab.
-            if plan.get("_enabled", True) is False:
-                _LOGGER.info("HA Skip Next ignored: plan %s on %s... is disabled", cmd["plan_id"], serial[:6])
-                return
-            if ha_mqtt.plan_skipped(plan, now_ms):
-                _LOGGER.info("HA Skip Next ignored: plan %s on %s... is already skipped", cmd["plan_id"], serial[:6])
+        elif cmd["skip"]:
+            # Turning Skip Next on while it's already on changes nothing, so a repeated
+            # command can't skip a second meal. Turning it off undoes the skip.
+            if plan.get("_enabled", True) is False or ha_mqtt.plan_skipped(plan, now_ms):
+                _LOGGER.info("HA Skip Next ignored: plan %s on %s... is disabled or already skipped", cmd["plan_id"], serial[:6])
+                await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
                 return
             end = ha_mqtt.plan_skip_end_ms(plan, _local_offset_minutes())
             if end is None:
                 _LOGGER.info("HA Skip Next ignored: plan %s on %s... has no upcoming run", cmd["plan_id"], serial[:6])
+                await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
                 return
             plan["skipEndTime"] = end
             what = "next run skipped"
+        else:
+            if not ha_mqtt.plan_skipped(plan, now_ms):
+                await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
+                return
+            plan.pop("skipEndTime", None)   # the Schedule tab's Undo does the same
+            what = "skip undone"
         refused = accept_plan_edit(serial, plans, None, now_ms)
         if refused:
             _LOGGER.warning("HA plan change refused for %s...: %s", serial[:6], refused)

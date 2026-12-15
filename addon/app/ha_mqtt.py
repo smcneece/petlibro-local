@@ -1107,8 +1107,8 @@ def _next_occurrence(plan: dict, now: datetime.datetime, honor_skip: bool = True
 
 
 # ── Per-plan schedule entities ─────────────────────────────────────────────
-# One Enabled switch and one Skip Next button per feeding plan, the same two
-# controls as each plan in the Schedule tab. Topics carry the plan id in their
+# An Enabled switch and a Skip Next switch per feeding plan, the same two
+# controls as each plan in the Schedule tab (its toggle, and Skip / Undo). Topics carry the plan id in their
 # own level (petlibro_local/{serial}/plans/{planId}/{key}/...), so a single
 # wildcard subscription covers plans added later and never overlaps the
 # device's other command topics. Entity ids are keyed on planId, which stays
@@ -1207,10 +1207,12 @@ def plan_entity_configs(serial: str, cfg: dict, state: dict, plans: list,
             "payload_off":           "OFF",
             "icon":                  "mdi:calendar-clock",
         })))
-        out.append(("button", f"plan_{pid}_skip", _e(serial, f"plan_{pid}_skip", b, {
+        out.append(("switch", f"plan_{pid}_skip", _e(serial, f"plan_{pid}_skip", b, {
             "name":          f"{label} Skip Next",
+            "state_topic":   plan_state_topic(serial, pid, "skip"),
             "command_topic": plan_cmd_topic(serial, pid, "skip"),
-            "payload_press": "PRESS",
+            "payload_on":    "ON",
+            "payload_off":   "OFF",
             "icon":          "mdi:skip-next",
         })))
     return out
@@ -1224,7 +1226,10 @@ async def publish_plan_discovery(client, serial: str, cfg: dict, state: dict, pl
     for component, key, config in configs:
         config = {**config, "default_entity_id": f"{component}.{_obj_id(serial, key)}"}
         await client.publish(_disc_topic(component, serial, key), json.dumps(config), retain=True)
-    current = [k[len("plan_"):-len("_enabled")] for c, k, _ in configs if c == "switch"]
+    current = [k[len("plan_"):-len("_enabled")] for c, k, _ in configs if k.endswith("_enabled")]
+    for pid in current:
+        # Skip Next was a button in the first test build; clear that config if it's retained
+        await client.publish(_disc_topic("button", serial, f"plan_{pid}_skip"), "", retain=True)
     for pid in previous_ids or []:
         if pid in current or not _PLAN_ID.match(str(pid)):
             continue
@@ -1235,8 +1240,9 @@ async def publish_plan_discovery(client, serial: str, cfg: dict, state: dict, pl
 async def retract_plan(client, serial: str, plan_id: str):
     """Remove one plan's entities and their retained states from Home Assistant."""
     await client.publish(_disc_topic("switch", serial, f"plan_{plan_id}_enabled"), "", retain=True)
+    await client.publish(_disc_topic("switch", serial, f"plan_{plan_id}_skip"), "", retain=True)
     await client.publish(_disc_topic("button", serial, f"plan_{plan_id}_skip"), "", retain=True)
-    for key in ("enabled", "attributes"):
+    for key in ("enabled", "skip", "attributes"):
         await client.publish(plan_state_topic(serial, plan_id, key), "", retain=True)
     _LOGGER.info("Discovery: removed entities of deleted plan %s on %s...", plan_id, serial[:6])
 
@@ -1268,6 +1274,7 @@ async def publish_plan_states(client, serial: str, cfg: dict, plans: list, offse
             "schedules_paused": paused,
         }
         await client.publish(plan_state_topic(serial, pid, "enabled"), "ON" if enabled else "OFF", retain=True)
+        await client.publish(plan_state_topic(serial, pid, "skip"), "ON" if skipped else "OFF", retain=True)
         await client.publish(plan_state_topic(serial, pid, "attributes"), json.dumps(attrs), retain=True)
 
 
@@ -1280,8 +1287,8 @@ def parse_plan_command(topic: str, payload: str) -> dict | None:
     plan_id, key = parts[3], parts[4]
     if key == "enabled" and payload in ("ON", "OFF"):
         return {"plan_id": plan_id, "enabled": payload == "ON"}
-    if key == "skip":
-        return {"plan_id": plan_id, "skip": True}
+    if key == "skip" and payload in ("ON", "OFF"):
+        return {"plan_id": plan_id, "skip": payload == "ON"}
     return None
 
 
