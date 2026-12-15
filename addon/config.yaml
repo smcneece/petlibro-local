@@ -1,7 +1,7 @@
-name: Petlibro Local
+name: Petlibro Local (Sipes)
 description: Local MQTT control for Petlibro fountains and feeders — no cloud required
 url: https://github.com/smcneece/petlibro-local
-version: "2026.12.2"
+version: "2026.12.2-sipes1"
 slug: petlibro_local
 init: false
 arch:
@@ -11,7 +11,7 @@ startup: application
 boot: auto
 ingress: true
 ingress_port: 8765
-panel_icon: mdi:cat
+panel_icon: mdi:dog-side
 panel_title: Petlibro Local
 homeassistant_api: true
 hassio_api: true
