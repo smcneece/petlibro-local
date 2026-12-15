@@ -14,6 +14,7 @@ import math
 import time
 
 import polar_control
+import water_level
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -189,12 +190,8 @@ _HHMM = __import__("re").compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
 def fountain_low_water(state: dict, cfg: dict):
     """True below the fountain's low-water level (the same check the alert uses),
-    None when there is no reading. lowWater is the device's own threshold in grams."""
-    weight = state.get("currentWeight")
-    if not isinstance(weight, (int, float)) or isinstance(weight, bool):
-        return None
-    threshold = state.get("lowWater") or cfg.get("low_water_grams", 500)
-    return weight < threshold
+    None when there is no reading."""
+    return water_level.is_low(state, cfg)
 
 
 def cleaning_days_left(cfg: dict, now: float | None = None):
@@ -208,8 +205,8 @@ def cleaning_days_left(cfg: dict, now: float | None = None):
 
 
 # Most portions one Feed Now may ask for, by device type (the web UI uses the same:
-# Granary 12, issue #14; One RFID 5 for its small bowl).
-MAX_FEED_PORTIONS = {"granary": 12, "one_rfid": 5}
+# Granary 12, issue #14; One RFID 12 like the Petlibro app, PR #36).
+MAX_FEED_PORTIONS = {"granary": 12, "one_rfid": 12}
 
 
 def max_feed_portions(device_type: str) -> int:
@@ -1062,7 +1059,6 @@ def _next_meal_ts(plans: list) -> str | None:
     """Return ISO 8601 UTC timestamp of the next scheduled feeding, or None.
 
     Plans use executionTime='HH:MM' (UTC) and repeatDay=[1..7] (1=Mon, 7=Sun).
-    Searches up to 8 days ahead to cover all day-of-week combinations.
     """
     now = datetime.datetime.now(datetime.timezone.utc)
     best: datetime.datetime | None = None
@@ -1070,34 +1066,223 @@ def _next_meal_ts(plans: list) -> str | None:
     for plan in plans:
         if plan.get("_enabled") is False:
             continue
-        exec_time = plan.get("executionTime", "")
-        repeat_day = plan.get("repeatDay", [])
-        if not exec_time or not repeat_day:
-            continue
-        try:
-            h, m = map(int, exec_time.split(":"))
-        except (ValueError, AttributeError):
-            continue
-
-        for day_offset in range(8):
-            candidate_date = now.date() + datetime.timedelta(days=day_offset)
-            pl_day = candidate_date.weekday() + 1  # Python 0=Mon → PetLibro 1=Mon
-            if pl_day not in repeat_day:
-                continue
-            candidate = datetime.datetime(
-                candidate_date.year, candidate_date.month, candidate_date.day,
-                h, m, tzinfo=datetime.timezone.utc,
-            )
-            if candidate <= now:
-                continue
-            skip_end = plan.get("skipEndTime")
-            if isinstance(skip_end, (int, float)) and candidate.timestamp() * 1000 < skip_end:
-                continue  # this occurrence is skipped, look at the plan's next day
-            if best is None or candidate < best:
-                best = candidate
-            break  # found closest future occurrence for this plan
+        candidate = _next_occurrence(plan, now)
+        if candidate is not None and (best is None or candidate < best):
+            best = candidate
 
     return best.isoformat() if best else None
+
+
+def _next_occurrence(plan: dict, now: datetime.datetime, honor_skip: bool = True) -> datetime.datetime | None:
+    """The plan's next run after now (UTC), or None if it never runs. With
+    honor_skip, an occurrence before the plan's skipEndTime does not count.
+    Searches 8 days ahead (with a skip, up to 15) to cover every weekday."""
+    exec_time = plan.get("executionTime", "")
+    repeat_day = plan.get("repeatDay", [])
+    if not exec_time or not repeat_day:
+        return None
+    try:
+        h, m = map(int, exec_time.split(":"))
+    except (ValueError, AttributeError):
+        return None
+    skip_end = plan.get("skipEndTime") if honor_skip else None
+    for day_offset in range(15):
+        candidate_date = now.date() + datetime.timedelta(days=day_offset)
+        pl_day = candidate_date.weekday() + 1  # Python 0=Mon → PetLibro 1=Mon
+        if pl_day not in repeat_day:
+            continue
+        candidate = datetime.datetime(
+            candidate_date.year, candidate_date.month, candidate_date.day,
+            h, m, tzinfo=datetime.timezone.utc,
+        )
+        if candidate <= now:
+            continue
+        if isinstance(skip_end, (int, float)) and candidate.timestamp() * 1000 < skip_end:
+            continue  # this occurrence is skipped, look at the plan's next day
+        return candidate
+    return None
+
+
+# ── Per-plan schedule entities ─────────────────────────────────────────────
+# An Enabled switch and a Skip Next switch per feeding plan, the same two
+# controls as each plan in the Schedule tab (its toggle, and Skip / Undo). Topics carry the plan id in their
+# own level (petlibro_local/{serial}/plans/{planId}/{key}/...), so a single
+# wildcard subscription covers plans added later and never overlaps the
+# device's other command topics. Entity ids are keyed on planId, which stays
+# the same when a plan is edited, so renaming its time keeps the entity.
+
+SCHEDULE_FEEDER_TYPES = {"one_rfid", "granary"}
+_PLAN_ID = __import__("re").compile(r"^[A-Za-z0-9_-]{1,40}$")
+_DAY_ABBR = {1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun"}
+
+
+def plan_id_of(plan: dict) -> str | None:
+    """The plan's id as used in topics and entity ids, or None if unusable."""
+    pid = str(plan.get("planId", ""))
+    return pid if _PLAN_ID.match(pid) else None
+
+
+def plan_state_topic(serial: str, plan_id: str, key: str) -> str:
+    return f"{_STATE_PREFIX}/{serial}/plans/{plan_id}/{key}/state"
+
+
+def plan_cmd_topic(serial: str, plan_id: str, key: str) -> str:
+    return f"{_STATE_PREFIX}/{serial}/plans/{plan_id}/{key}/set"
+
+
+def plan_cmd_wildcard(serial: str) -> str:
+    return f"{_STATE_PREFIX}/{serial}/plans/+/+/set"
+
+
+def _plan_local(plan: dict, offset_min: int) -> tuple[int, list[int]] | None:
+    """(local minutes after midnight, local weekdays 1=Mon..7=Sun) for a plan,
+    whose executionTime and repeatDay are UTC on the wire (issue #28)."""
+    try:
+        h, m = map(int, plan.get("executionTime", "").split(":"))
+    except (ValueError, AttributeError):
+        return None
+    total = h * 60 + m + offset_min
+    shift = total // 1440
+    days = sorted({((d - 1 + shift) % 7) + 1 for d in plan.get("repeatDay") or [] if isinstance(d, int)})
+    return total % 1440, days
+
+
+def plan_label(plan: dict, offset_min: int, hour12: bool = True) -> str:
+    """'Schedule 7:30 AM' for a daily plan, 'Schedule 7:30 AM Mon/Wed/Fri' otherwise,
+    in the feeder's local time, like the Schedule tab shows it."""
+    local = _plan_local(plan, offset_min)
+    if local is None:
+        return f"Schedule {plan_id_of(plan) or ''}".strip()
+    mins, days = local
+    h, m = divmod(mins, 60)
+    if hour12:
+        clock = f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+    else:
+        clock = f"{h:02d}:{m:02d}"
+    if not days or len(days) == 7:
+        return f"Schedule {clock}"
+    return f"Schedule {clock} " + "/".join(_DAY_ABBR[d] for d in days)
+
+
+def plan_skip_end_ms(plan: dict, offset_min: int, now: datetime.datetime | None = None) -> int | None:
+    """skipEndTime that skips the plan's next run: the end of that run's local day
+    (epoch ms), the Petlibro app's rule and the Schedule tab's Skip button. None if
+    the plan never runs."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    occ = _next_occurrence(plan, now, honor_skip=False)
+    if occ is None:
+        return None
+    local_ms = int(occ.timestamp() * 1000) + offset_min * 60000
+    return (local_ms // 86400000) * 86400000 + 86400000 - offset_min * 60000
+
+
+def plan_skipped(plan: dict, now_ms: float | None = None) -> bool:
+    end = plan.get("skipEndTime")
+    now_ms = time.time() * 1000 if now_ms is None else now_ms
+    return isinstance(end, (int, float)) and end > now_ms
+
+
+def plan_entity_configs(serial: str, cfg: dict, state: dict, plans: list,
+                        offset_min: int, hour12: bool = True) -> list[tuple[str, str, dict]]:
+    """[(component, key, discovery_config), ...] for every plan's Enabled switch and
+    Skip Next switch. Empty for devices without feeding schedules."""
+    if cfg.get("device_type", "") not in SCHEDULE_FEEDER_TYPES:
+        return []
+    b = _base(serial, cfg, state)
+    out: list[tuple[str, str, dict]] = []
+    for plan in plans or []:
+        pid = plan_id_of(plan)
+        if pid is None:
+            continue
+        label = plan_label(plan, offset_min, hour12)
+        out.append(("switch", f"plan_{pid}_enabled", _e(serial, f"plan_{pid}_enabled", b, {
+            "name":                  f"{label} Enabled",
+            "state_topic":           plan_state_topic(serial, pid, "enabled"),
+            "command_topic":         plan_cmd_topic(serial, pid, "enabled"),
+            "json_attributes_topic": plan_state_topic(serial, pid, "attributes"),
+            "payload_on":            "ON",
+            "payload_off":           "OFF",
+            "icon":                  "mdi:calendar-clock",
+        })))
+        out.append(("switch", f"plan_{pid}_skip", _e(serial, f"plan_{pid}_skip", b, {
+            "name":          f"{label} Skip Next",
+            "state_topic":   plan_state_topic(serial, pid, "skip"),
+            "command_topic": plan_cmd_topic(serial, pid, "skip"),
+            "payload_on":    "ON",
+            "payload_off":   "OFF",
+            "icon":          "mdi:skip-next",
+        })))
+    return out
+
+
+async def publish_plan_discovery(client, serial: str, cfg: dict, state: dict, plans: list,
+                                 offset_min: int, hour12: bool, previous_ids: list) -> list[str]:
+    """Publish the plan entities and retract those of plans no longer there.
+    Returns the plan ids now published, for the next call's previous_ids."""
+    configs = plan_entity_configs(serial, cfg, state, plans, offset_min, hour12)
+    for component, key, config in configs:
+        config = {**config, "default_entity_id": f"{component}.{_obj_id(serial, key)}"}
+        await client.publish(_disc_topic(component, serial, key), json.dumps(config), retain=True)
+    current = [k[len("plan_"):-len("_enabled")] for c, k, _ in configs if k.endswith("_enabled")]
+    for pid in previous_ids or []:
+        if pid in current or not _PLAN_ID.match(str(pid)):
+            continue
+        await retract_plan(client, serial, pid)
+    return current
+
+
+async def retract_plan(client, serial: str, plan_id: str):
+    """Remove one plan's entities and their retained states from Home Assistant."""
+    await client.publish(_disc_topic("switch", serial, f"plan_{plan_id}_enabled"), "", retain=True)
+    await client.publish(_disc_topic("switch", serial, f"plan_{plan_id}_skip"), "", retain=True)
+    for key in ("enabled", "skip", "attributes"):
+        await client.publish(plan_state_topic(serial, plan_id, key), "", retain=True)
+    _LOGGER.info("Discovery: removed entities of deleted plan %s on %s...", plan_id, serial[:6])
+
+
+async def publish_plan_states(client, serial: str, cfg: dict, plans: list, offset_min: int,
+                              paused: bool = False):
+    """Each plan's Enabled state and attributes (local time, days, portions, skip)."""
+    if cfg.get("device_type", "") not in SCHEDULE_FEEDER_TYPES:
+        return
+    now = datetime.datetime.now(datetime.timezone.utc)
+    now_ms = now.timestamp() * 1000
+    for plan in plans or []:
+        pid = plan_id_of(plan)
+        if pid is None:
+            continue
+        enabled = plan.get("_enabled", True) is not False
+        local = _plan_local(plan, offset_min)
+        skipped = plan_skipped(plan, now_ms)
+        nxt = _next_occurrence(plan, now) if enabled and not paused else None
+        attrs = {
+            "plan_id":       plan.get("planId"),
+            "time":          f"{local[0] // 60:02d}:{local[0] % 60:02d}" if local else None,
+            "days":          [_DAY_ABBR[d] for d in local[1]] if local else [],
+            "portions":      plan.get("grainNum"),
+            "skipped":       skipped,
+            "skipped_until": (datetime.datetime.fromtimestamp(plan["skipEndTime"] / 1000, datetime.timezone.utc).isoformat()
+                              if skipped else None),
+            "next_feeding":  nxt.isoformat() if nxt else None,
+            "schedules_paused": paused,
+        }
+        await client.publish(plan_state_topic(serial, pid, "enabled"), "ON" if enabled else "OFF", retain=True)
+        await client.publish(plan_state_topic(serial, pid, "skip"), "ON" if skipped else "OFF", retain=True)
+        await client.publish(plan_state_topic(serial, pid, "attributes"), json.dumps(attrs), retain=True)
+
+
+def parse_plan_command(topic: str, payload: str) -> dict | None:
+    """petlibro_local/{serial}/plans/{planId}/{enabled|skip}/set -> a plan change,
+    or None if unrecognised."""
+    parts = topic.split("/")
+    if len(parts) != 6 or parts[2] != "plans" or parts[5] != "set" or not _PLAN_ID.match(parts[3]):
+        return None
+    plan_id, key = parts[3], parts[4]
+    if key == "enabled" and payload in ("ON", "OFF"):
+        return {"plan_id": plan_id, "enabled": payload == "ON"}
+    if key == "skip" and payload in ("ON", "OFF"):
+        return {"plan_id": plan_id, "skip": payload == "ON"}
+    return None
 
 
 async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list | None = None,
@@ -1120,8 +1305,9 @@ async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list
 
     # Fountains
     if device_type in _FOUNTAIN_TYPES:
-        if "currentWeight" in state:
-            await client.publish(state_topic(serial, "water_level"), str(state["currentWeight"]), retain=True)
+        water = water_level.water_ml(state, cfg)
+        if water is not None:
+            await client.publish(state_topic(serial, "water_level"), str(water), retain=True)
 
         if "filterNextReplacementTimestamp" in state:
             days = _days_remaining_ms(state["filterNextReplacementTimestamp"])

@@ -1225,12 +1225,94 @@ async def republish_ha_discovery(serial: str):
         await ha_mqtt.publish_discovery(_client_ref, serial, cfg, state, extra_icon_names=custom_icon_names)
         await ha_mqtt.publish_state(_client_ref, serial, cfg, state, plans=plans)
         await _publish_alert_states(serial, cfg)
+        await _publish_ha_plans(_client_ref, serial, cfg, state, discovery=True)
     except Exception:
         _LOGGER.exception("Failed to republish HA discovery for %s...", serial[:6])
 
 
+# ── Home Assistant per-plan schedule controls ──────────────────────────────
+
+def _ha_hour12() -> bool:
+    """Plan entity names use the same clock as notifications (issue #33)."""
+    import storage as _storage
+    return _storage.get_settings().get("time_format") != "24"
+
+
+async def _publish_ha_plans(client, serial: str, cfg: dict, state: dict, discovery: bool = False):
+    """Each feeding plan's Enabled and Skip Next switches. With discovery,
+    also (re)publishes their configs and removes those of deleted plans."""
+    if client is None or cfg.get("device_type", "") not in ha_mqtt.SCHEDULE_FEEDER_TYPES:
+        return
+    import storage as _storage
+    plans = _storage.get_device_feeding_plans(serial)
+    offset = _local_offset_minutes()
+    if discovery:
+        previous = _storage.get_ha_plan_ids(serial)
+        current = await ha_mqtt.publish_plan_discovery(client, serial, cfg, state, plans, offset,
+                                                       _ha_hour12(), previous)
+        if sorted(current) != sorted(previous):
+            _storage.set_ha_plan_ids(serial, current)
+    await ha_mqtt.publish_plan_states(client, serial, cfg, plans, offset,
+                                      paused=_storage.schedules_paused(serial))
+
+
+async def _handle_ha_plan_command(serial: str, topic: str, payload: str):
+    """Enable/disable one feeding plan, or skip or unskip its next run, from Home
+    Assistant: the same changes as the Schedule tab's toggle and Skip / Undo."""
+    import copy
+    import time as _t
+    import storage as _storage
+    cmd = ha_mqtt.parse_plan_command(topic, payload.strip())
+    if cmd is None:
+        _LOGGER.warning("Unrecognised HA plan command: %s", topic)
+        return
+    async with _ha_plan_lock:
+        prepare_plans_for_feeder(serial)   # a due DST shift lands first, so this copy isn't stale
+        plans = copy.deepcopy(_storage.get_device_feeding_plans(serial))
+        plan = next((p for p in plans if ha_mqtt.plan_id_of(p) == cmd["plan_id"]), None)
+        if plan is None:
+            _LOGGER.warning("HA plan command for unknown plan %s on %s...", cmd["plan_id"], serial[:6])
+            return
+        now_ms = int(_t.time() * 1000)
+        if "enabled" in cmd:
+            if (plan.get("_enabled", True) is not False) == cmd["enabled"]:
+                await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
+                return
+            plan["_enabled"] = cmd["enabled"]
+            what = "enabled" if cmd["enabled"] else "disabled"
+        elif cmd["skip"]:
+            # Turning Skip Next on while it's already on changes nothing, so a repeated
+            # command can't skip a second meal. Turning it off undoes the skip.
+            if plan.get("_enabled", True) is False or ha_mqtt.plan_skipped(plan, now_ms):
+                _LOGGER.info("HA Skip Next ignored: plan %s on %s... is disabled or already skipped", cmd["plan_id"], serial[:6])
+                await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
+                return
+            end = ha_mqtt.plan_skip_end_ms(plan, _local_offset_minutes())
+            if end is None:
+                _LOGGER.info("HA Skip Next ignored: plan %s on %s... has no upcoming run", cmd["plan_id"], serial[:6])
+                await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
+                return
+            plan["skipEndTime"] = end
+            what = "next run skipped"
+        else:
+            if not ha_mqtt.plan_skipped(plan, now_ms):
+                await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
+                return
+            plan.pop("skipEndTime", None)   # the Schedule tab's Undo does the same
+            what = "skip undone"
+        refused = accept_plan_edit(serial, plans, None, now_ms)
+        if refused:
+            _LOGGER.warning("HA plan change refused for %s...: %s", serial[:6], refused)
+            await _publish_ha_plans(_client_ref, serial, _storage.get_devices().get(serial, {}), _state.get(serial, {}))
+            return
+        ok = await send_feeding_plans(serial, plans)
+        _LOGGER.info("HA plan %s on %s...: %s (%s)", cmd["plan_id"], serial[:6], what, "sent" if ok else "saved, feeder not reached")
+    await republish_ha_discovery(serial)
+
+
 # ── Home Assistant pet devices (issue #26) ─────────────────────────────────
 
+_ha_plan_lock = asyncio.Lock()          # one plan change at a time
 _pet_published: dict[str, str] = {}   # topic -> last payload, reset on each MQTT connect
 _pet_publish_day = None               # local date of the last full pet publish
 _pet_publish_lock = asyncio.Lock()
@@ -1277,6 +1359,10 @@ async def retract_ha_discovery(serial: str, cfg: dict, state: dict):
         return
     try:
         await ha_mqtt.retract_discovery(_client_ref, serial, cfg, state)
+        import storage as _storage
+        for pid in _storage.get_ha_plan_ids(serial):
+            await ha_mqtt.retract_plan(_client_ref, serial, pid)
+        _storage.set_ha_plan_ids(serial, [])
     except Exception:
         _LOGGER.exception("Failed to retract HA discovery for %s...", serial[:6])
 
@@ -1300,6 +1386,7 @@ async def _publish_ha_state(serial: str):
         await ha_mqtt.publish_state(_client_ref, serial, cfg, state, plans=plans,
                                     clock_offset=_clock_offset.get(serial))
         await _publish_alert_states(serial, cfg)
+        await _publish_ha_plans(_client_ref, serial, cfg, state)
     except Exception:
         _LOGGER.exception("Failed to publish HA state for %s...", serial[:6])
 
@@ -3353,11 +3440,14 @@ async def _mqtt_loop():
                     plans = _storage.get_active_feeding_plans(serial)
                     for ct in ha_mqtt.get_command_topics(serial, device_type):
                         await client.subscribe(ct)
+                    if device_type in ha_mqtt.SCHEDULE_FEEDER_TYPES:
+                        await client.subscribe(ha_mqtt.plan_cmd_wildcard(serial))
                     custom_icon_names = [ic["name"] for ic in _storage.get_custom_icons()]
                     await ha_mqtt.publish_discovery(client, serial, cfg, state, extra_icon_names=custom_icon_names)
                     await ha_mqtt.retract_legacy_entities(client, serial, cfg)
                     await ha_mqtt.publish_state(client, serial, cfg, state, plans=plans)
                     await _publish_alert_states(serial, cfg)
+                    await _publish_ha_plans(client, serial, cfg, state, discovery=True)
                     await ha_mqtt.publish_availability(client, serial, True)
 
                 # Pet devices (issue #26). The broker may have lost retained
@@ -3378,6 +3468,13 @@ async def _mqtt_loop():
                         ha_serial = parts[1]
                         if ha_serial in _devices:
                             asyncio.ensure_future(_handle_ha_command(ha_serial, topic_str, payload_str))
+                        continue
+
+                    # HA plan command: petlibro_local/{serial}/plans/{planId}/{key}/set
+                    if (topic_str.startswith("petlibro_local/") and topic_str.endswith("/set")
+                            and len(parts) == 6 and parts[2] == "plans"):
+                        if parts[1] in _devices:
+                            asyncio.ensure_future(_handle_ha_plan_command(parts[1], topic_str, payload_str))
                         continue
 
                     # Device telemetry: dl/{model}/{serial}/device/{channel}/post

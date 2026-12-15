@@ -2,7 +2,14 @@
 
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
-## Unreleased
+## 2026.12.3
+- Fixed: Water Level read about 600 ml too high on the Dockstream 2 and the 2.5 L Dockstream (WF01), because the fountain weighs its container along with the water (reported and measured by Peter1994). The container's weight is now taken off in the app and in Home Assistant. 600 g is used for both models; for an exact figure, the Maintenance tab has a new Empty Container setting. **Your Water Level will drop by about 600 ml once after updating**, so adjust any automation that compares it with a number. Drinks were never affected. The cordless and RFID fountains are unchanged, since I have no empty reading from either
+- Fixed: the Low water alert could never go off on the 2.5 L Dockstream while its container was on, because its alert level is less than the empty container weighs. On the Dockstream 2 it goes off at the same point as before. The Alert Threshold in the Maintenance tab is now the amount of water left, so it shows a lower number than before on the Dockstream 2
+- New Home Assistant switches for each feeding plan on the One RFID and Granary feeders: Enabled and Skip Next, the same controls as each plan in the Schedule tab (contributed by gabesipes, PR #38; issue #35, suggested by Peter1994). They're named after the plan's time, for example Schedule 7:30 AM Enabled, and follow the plan as it's added, edited or deleted. Turning Skip Next off undoes the skip. Next Meal also now finds a weekly plan's following week when this week's run is skipped
+- One RFID: Feed Now and feeding schedules now allow up to 12 portions (1 cup) instead of 5, the same limit as the Petlibro app (contributed by gabesipes, PR #36)
+- Fixed: device card stats such as Next Meal and Last Fed were cut off on narrow cards. They now wrap onto a second row (contributed by gabesipes, PR #39)
+
+## 2026.12.2
 - Fixed: Auto Setup could get stuck after finding the device if anything else on your network connected to MQTT at the same time, such as a PC agent or a phone app (issue #34, reported by Peter1994). Mosquitto also stayed stopped while it was stuck, so other devices went offline. Other clients are now ignored, without errors in the log
 - Times now follow the 12 or 24-hour format in your Home Assistant profile: feeding schedules, device cards and activity logs (issue #33, suggested by Peter1994). Outside Home Assistant, for example in Docker, they follow your browser. You can also pick one under Settings > Units, which notifications then use too
 - New: Air Smart Feeder (PLAF108, serial starting AF04), beta (contributed by vggonz, PR #29). Feed Now, feeding schedules and the light have run on a real feeder for several days. It's added as a Granary. It has no volume or Buttons Lock, and no power alerts yet. Details in docs/devices.md

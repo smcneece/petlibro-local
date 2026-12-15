@@ -25,7 +25,7 @@ Petlibro Local automatically publishes MQTT discovery messages so Home Assistant
 | Entity | Type | Description |
 |--------|------|-------------|
 | Feed Now | Button | Dispenses the number of portions set in Feed Now Portions (1 unless changed) |
-| Feed Now Portions | Number | How many portions Feed Now dispenses: 1 to 12 on the Granary, 1 to 5 on the One RFID. Set it from a dashboard or an automation (`number.set_value`) before pressing Feed Now |
+| Feed Now Portions | Number | How many portions Feed Now dispenses: 1 to 12 on the Granary and the One RFID. Set it from a dashboard or an automation (`number.set_value`) before pressing Feed Now |
 | Open Door | Button | Opens the feeder lid on demand |
 | Volume | Number (slider) | Speaker volume 0-100 |
 | LED Display | Switch | Turns the feeder's LED screen on or off, like the Show display switch in the app. It is the setting; with a custom LED Display hours window the screen can still be dark outside that window while this is on |
@@ -38,6 +38,8 @@ Petlibro Local automatically publishes MQTT discovery messages so Home Assistant
 | Last Fed | Sensor | Timestamp of the last dispense or detected eating session |
 | Last Eating Duration | Sensor | Duration in seconds of the last qualifying feeder door session, RFID or manual |
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding. Goes to unknown when there is none (schedules paused, or every plan disabled or deleted) |
+| Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
+| Schedule *time* Skip Next | Switch | One per feeding plan. On skips that plan's next feeding and Off undoes the skip, like its Skip and Undo buttons in the Schedule tab. It turns itself off once the skipped feeding's day has passed. Turning it on again while it's already on changes nothing, so it can't skip two meals |
 | Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |
@@ -56,14 +58,16 @@ The binary sensors above are the feeder's alert conditions (`device_class: probl
 
 **Display Icon and Display Animation** show the last thing sent from this app. If you also change the display in the Petlibro app, these entities cannot know, since the feeder does not report which icon or animation is on screen. An unsaved drawing sent from the Icon Editor shows as No icon, because it is not one of the select's options. Save it as an icon to make it selectable.
 
-Display hours, sound hours and the schedule pause and skip controls are in the app's web UI only; they are not Home Assistant entities yet.
+**Schedule entities** appear and disappear as you add and delete plans in the Schedule tab, and keep their entity IDs when you edit a plan's time, since they follow the plan's id. A new or renamed plan's entity name uses the 12 or 24-hour clock chosen under Settings > Units. Pausing all schedules leaves each plan's switch showing its own setting; the plans just don't run until you resume.
+
+Display hours, sound hours and pausing all schedules are in the app's web UI only; they are not Home Assistant entities yet.
 
 ## Granary Smart Feeder
 
 | Entity | Type | Description |
 |--------|------|-------------|
 | Feed Now | Button | Dispenses the number of portions set in Feed Now Portions (1 unless changed) |
-| Feed Now Portions | Number | How many portions Feed Now dispenses: 1 to 12 on the Granary, 1 to 5 on the One RFID. Set it from a dashboard or an automation (`number.set_value`) before pressing Feed Now |
+| Feed Now Portions | Number | How many portions Feed Now dispenses: 1 to 12 on the Granary and the One RFID. Set it from a dashboard or an automation (`number.set_value`) before pressing Feed Now |
 | Volume | Number (slider) | Speaker volume 0-100 |
 | Light | Switch | The feeder's indicator light |
 | Buttons Lock | Switch (config) | Locks the feeder's physical buttons |
@@ -72,6 +76,8 @@ Display hours, sound hours and the schedule pause and skip controls are in the a
 | Last Fed | Sensor | Timestamp of the last dispense |
 | Last Feed Result | Sensor | How the last feed went: OK, Short (less came out than asked), Failed (nothing came out) or Busy (refused because the feeder was already dispensing). Attributes: portions dispensed and requested, error code, scheduled or manual, and the plan. Also on the One RFID |
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding |
+| Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
+| Schedule *time* Skip Next | Switch | One per feeding plan. On skips that plan's next feeding and Off undoes the skip, like its Skip and Undo buttons in the Schedule tab. It turns itself off once the skipped feeding's day has passed. Turning it on again while it's already on changes nothing, so it can't skip two meals |
 | Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |
@@ -104,7 +110,7 @@ The binary sensors above are the feeder's alert conditions (`device_class: probl
 |--------|------|-------------|
 | Pump | Switch | Pump on/off (waterStopSwitch, inverted) |
 | Light | Switch | LED ring light on/off |
-| Water Level | Sensor | Current water level in mL |
+| Water Level | Sensor | Current water level in mL. On the Dockstream 2 and the 2.5 L Dockstream the empty container's weight is taken off, see [the device notes](devices.md) |
 | Last Drink | Sensor (diagnostic) | Timestamp of the last detected drink |
 | Filter Days Remaining | Sensor (diagnostic) | Days until filter replacement is due |
 | Battery | Sensor | Battery percentage (Cordless model only) |

@@ -38,7 +38,7 @@ function populateSortSelect() {
 
 function renderDevices() {
   const key = JSON.stringify(_devices.map(d => ({
-    s: d.serial, o: d.online, w: d.currentWeight, i: d.intake_today_grams,
+    s: d.serial, o: d.online, w: d.water_ml, lw: d.low_water_ml, i: d.intake_today_grams,
     f: d.filterNextReplacementTimestamp, r: d.rssi,
     sg: d.surplusGrain, eq: d.electricQuantity, pt: d.powerType, bd: d.barnDoorState,
     img: cardImageUrl(d), name: d.name, room: d.room,
@@ -64,7 +64,7 @@ function renderDevices() {
     const online = d.online;
     const statusClass = online ? "online" : "offline";
     const isFeeder = d.device_type === "one_rfid" || d.device_type === "granary";
-    const water = fmtWater(d.currentWeight ?? null);
+    const water = fmtWater(d.water_ml ?? null);
     const filterDays = filterDaysRemaining(d);
     const cleanDays = cleaningDaysRemaining(d);
     const icon = deviceIcon(d);

@@ -18,6 +18,7 @@ import mqtt_broker
 import notifications
 import polar_control
 import storage
+import water_level
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
@@ -25,7 +26,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-VERSION = "2026.12.2"
+VERSION = "2026.12.3"
 
 # Deployment mode (PR #21, MikeFez). As a Home Assistant add-on the Supervisor
 # injects SUPERVISOR_TOKEN and ingress fronts the UI. A standalone Docker container
@@ -65,7 +66,8 @@ def _devices_with_state() -> list:
             ]
         intake_today = storage.get_intake_today(serial)
         feeding_plans = storage.get_device_feeding_plans(serial)
-        result.append({**cfg, **state, "pets": device_pets, "intake_today_grams": intake_today, "feeding_plans": feeding_plans})
+        result.append({**cfg, **state, "pets": device_pets, "intake_today_grams": intake_today, "feeding_plans": feeding_plans,
+                       **(water_level.for_ui(state, cfg) if str(cfg.get("device_type", "")).startswith("dockstream") else {})})
     return result
 
 
@@ -289,6 +291,10 @@ async def handle_api_device_post(request):
             g = data["calibrated_grams_per_portion"]
             if isinstance(g, bool) or not isinstance(g, (int, float)) or not 0.1 <= g <= 200:
                 return web.Response(status=400, text="Grams per portion must be between 0.1 and 200")
+        if data.get("empty_weight_grams") is not None:
+            g = data["empty_weight_grams"]
+            if isinstance(g, bool) or not isinstance(g, (int, float)) or not 0 <= g <= water_level.MAX_EMPTY_WEIGHT:
+                return web.Response(status=400, text="Empty weight must be between 0 and 1500 grams")
         device = storage.save_device(serial, data)
         model = device.get("model", "")
         device_type = device.get("device_type", "")
@@ -655,8 +661,14 @@ async def handle_api_settings_post(request):
             return web.Response(status=400, text="The push URL must start with http:// or https://")
         if data.get("notify_push_format") not in (None, "", "ntfy", "webhook"):
             return web.Response(status=400, text="The push format must be ntfy or webhook")
+        before = storage.get_settings()
         result = storage.save_settings(data)
         settings = storage.get_settings()
+        if any(before.get(k) != settings.get(k) for k in ("time_format", "feeder_timezone")):
+            # feeding plan entities are named after the plan's local time
+            for serial, cfg in storage.get_devices().items():
+                if cfg.get("device_type") in ("one_rfid", "granary"):
+                    asyncio.ensure_future(devices.republish_ha_discovery(serial))
         devices.configure(
             settings["mqtt_host"],
             settings["mqtt_port"],

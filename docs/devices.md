@@ -50,7 +50,9 @@ Built from one owner's capture of the real PetLibro cloud talking to a feeder (f
 
 **Before you move a feeder from the cloud to your own server:** when it first asks for its feeding plans, the app answers with its own list. If that is empty the feeder deletes the plans it had, so note them down (times in the PetLibro app are local, the feeder stores UTC) and add them in the Schedule tab right after adding the feeder. If something does not work, please [open an issue](https://github.com/smcneece/petlibro-local/issues) with the log from around the time you tried it.
 
-**WF01 units:** Some Dockstream 2 boxes/units are labeled "PLWF105" rather than "PLWF106". A real MQTT capture (issue #8) confirmed a `WF01`-prefixed unit reports `PLWF106` over the wire regardless, so it's treated identically to `WF03`.
+**WF01 units:** This is the 2.5 L Dockstream Smart Fountain, labeled "PLWF105" on the box. I used to say here that it reports `PLWF106`; an owner's capture (firmware 1.1.11, hardware 1.0.1) showed it really uses the MQTT model `PLWF105`. The app learns that from the fountain's own messages. Its commands and state are the same as the Dockstream 2, so it's added as one.
+
+**Water level and the empty container:** these fountains weigh the container along with the water. Empty, with all its parts on, it read 620 g on a Dockstream 2 and 599 g on a `WF01` (measured by Peter1994). The app takes 600 g off, so the level is the water alone. For an exact figure, set your own container's weight in the Maintenance tab. The cordless and RFID fountains still show the scale's reading as is, because I have no empty reading from either. If you own one, please [open an issue](https://github.com/smcneece/petlibro-local/issues) with the Water Level it shows with the container off, and with it on but empty.
 
 **Color variant encoding:** On the Dockstream 2, I think the serial number encodes the color variant. The characters at positions 10-11 appear to indicate color: `BD` = black, `BA` = white. If other owners of the Dockstream 2 fountains could also let me know by opening an issue.
 
@@ -64,9 +66,11 @@ Built from one owner's capture of the real PetLibro cloud talking to a feeder (f
 
 | Device | Firmware | Hardware |
 |--------|----------|----------|
+| One RFID Smart Feeder | 3.0.77 (reported by gabesipes, issue #37) | not known yet |
 | One RFID Smart Feeder | 3.0.72 | 5.0.0 |
 | One RFID Smart Feeder | 2.0.47 | 4.0.0 |
 | Dockstream 2 Smart Fountain | 0.0.34 | 1.0.0 |
+| Dockstream Smart Fountain (WF01) | 1.1.11 | 1.0.1 |
 | Air Smart Feeder | 2.0.14 | 1.0.0 |
 
 I have seen the cordless fountain on firmware 0.3.61, the RFID fountain on 1.0.16 and the Granary on 1.1.15 (hardware 1.0.0). If yours shows a different one (it's at the top of the device's modal), please [open an issue](https://github.com/smcneece/petlibro-local/issues) and tell me, since newer firmware may behave differently.

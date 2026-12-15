@@ -166,9 +166,9 @@ const DEVICE_TYPE_MAP = {
   // appearing as "Dockstream 2" in the PetLibro app; a real MQTT capture
   // (GitHub issue #3) later showed this exact serial actually reports
   // PLWF305 (RFID-capable), correcting the earlier assumption.
-  // WF01 (issue #8): box/device label reads "PLWF105", but a real MQTT
-  // capture confirmed it reports PLWF106 over the wire, identical to WF03,
-  // so it's handled as the same dockstream2 device type.
+  // WF01: the 2.5L Dockstream, wire model PLWF105 (an owner's capture, 2026-12; the
+  // app learns it from the device's messages). Same commands and state as WF03, so
+  // it's handled as the same dockstream2 device type.
   "WF01": { device_type: "dockstream2",          model: "WF01" },
   "WF02": { device_type: "dockstream_rfid",      model: "WF02" },
   "WF03": { device_type: "dockstream2",         model: "WF03" },

@@ -42,7 +42,7 @@ ALLOWED_DEVICE_FIELDS = {
     "name", "room", "device_type", "model", "image_url", "variant",
     "mqtt_user", "mqtt_pass", "pet_ids",
     "filter_life_days", "last_cleaned_ts", "cleaning_interval_days",
-    "low_water_grams", "min_drink_grams", "notifications",
+    "low_water_grams", "empty_weight_grams", "min_drink_grams", "notifications",
     "notify_bell", "notify_email", "notify_email_address",
     "notify_mobile", "notify_mobile_service", "notify_push",
     "desiccant_life_days", "last_desiccant_ts",
@@ -410,6 +410,22 @@ def get_feeding_plans_tz_basis(serial: str) -> dict | None:
 def set_feeding_plans_tz_basis(serial: str, tz_basis: dict):
     data = _load()
     data.setdefault("_feeding_plans_tz", {})[serial] = tz_basis
+    _save(data)
+
+
+def get_ha_plan_ids(serial: str) -> list:
+    """Plan ids whose Home Assistant entities were last published for a device, so a
+    plan deleted while the add-on was stopped still has its entities removed."""
+    return list(_load().get("_ha_plan_ids", {}).get(serial, []))
+
+
+def set_ha_plan_ids(serial: str, plan_ids: list):
+    data = _load()
+    ids = data.setdefault("_ha_plan_ids", {})
+    if plan_ids:
+        ids[serial] = list(plan_ids)
+    else:
+        ids.pop(serial, None)
     _save(data)
 
 

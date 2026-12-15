@@ -2,6 +2,8 @@
 
 import time as _time
 
+import water_level
+
 DEVICE_TYPES = ["dockstream2", "dockstream2_cordless"]
 
 MQTT_MODELS = {
@@ -27,9 +29,7 @@ def compute_alerts(state: dict, cfg: dict, online: bool) -> set:
     alerts = set()
 
     if notif.get("water_low", True):
-        threshold = state.get("lowWater") or cfg.get("low_water_grams", 500)
-        cw = state.get("currentWeight")
-        if cw is not None and cw < threshold and online:
+        if online and water_level.is_low(state, cfg):
             alerts.add("water_low")
 
     if notif.get("filter_due", True):

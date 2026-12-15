@@ -103,8 +103,8 @@ function deviceAlerts(device) {
     // nothing besides the offline check below
   } else {
     if (notif.water_low !== false) {
-      const threshold = device.lowWater ?? device.low_water_grams ?? 500;
-      if (device.online && device.currentWeight != null && device.currentWeight < threshold) {
+      // water_ml and low_water_ml come from the server (water_level.py)
+      if (device.online && device.water_ml != null && device.water_ml < device.low_water_ml) {
         alerts.push("water_low");
       }
     }

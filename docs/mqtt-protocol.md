@@ -16,7 +16,8 @@ Everything is under `dl/<model>/<serial>/device/`, where `<model>` is the MQTT m
 
 | Device | Serial prefix | MQTT model |
 |--------|--------------|------------|
-| Dockstream 2 fountain | WF01, WF03 | PLWF106 |
+| Dockstream 2 fountain | WF03 | PLWF106 |
+| Dockstream fountain, 2.5 L | WF01 | PLWF105 |
 | Dockstream 2 Cordless | WF04 | PLWF116 |
 | Dockstream RFID fountain | WF02 | PLWF305 |
 | One RFID feeder | AF06 | PLAF301 |
@@ -102,7 +103,7 @@ Events the device sends on `event/post`:
 
 Source: `addon/app/devices.py` (search `send_feeding_plans`, `send_display`, `_handle_message`) and `addon/app/display_matrix.py`.
 
-## Fountains (PLWF106, PLWF116, PLWF305)
+## Fountains (PLWF105, PLWF106, PLWF116, PLWF305)
 
 Commands on `service/sub`, all `ATTR_SET_SERVICE` unless noted:
 
@@ -115,7 +116,7 @@ Commands on `service/sub`, all `ATTR_SET_SERVICE` unless noted:
 | `filterLedSwitch`, `filterNextReplacementTimestamp` (ms) | Filter reminder light and due date. |
 | `{"cmd":"WEIGHT_CLR_SERVICE","threshold":550}` | Zero the scale. Replies use `code` values such as 3001, 3003 and 3007; I only have one example of each. |
 
-State the device reports: `currentWeight` (grams of water), `waterStopSwitch`, `lightSwitch`, `filterNextReplacementTimestamp`, `electricQuantity` (cordless only). The RFID fountain also sends `WEIGHT_CHANGE_EVENT` with the pet tags present and the amount of the drop.
+State the device reports: `currentWeight` (grams on the scale, **including the container**: an empty one read 620 on a PLWF106 and 599 on a PLWF105), `lowWater` (1100 from the cloud on a PLWF106, which appears to include the container; 500 on a PLWF105, which can only be water), `waterStopSwitch`, `lightSwitch`, `filterNextReplacementTimestamp`, `electricQuantity` (cordless only). The RFID fountain also sends `WEIGHT_CHANGE_EVENT` with the pet tags present and the amount of the drop.
 
 **RFID fountain, newer firmware** (observed once, firmware 1.0.16): it never answers `ATTR_GET_SERVICE` and sends no `WEIGHT_CHANGE_EVENT`. Instead it sends `{"cmd":"WATER_CAP_EVENT","msgId":"..","content":[{"weightPercent":100,"weight":2384,"ts":...,"rfid":""}, ...]}` on `event/post` about every 15 seconds, with around 15 samples one second apart. `weight` is grams on the scale and `rfid` is empty unless a pet's tag is near the bowl. With the reservoir lifted off the weight reads 0 and `weightPercent` 10. A drink shows as samples carrying a tag, then a lower steady weight. It still accepts `ATTR_SET_SERVICE` (light on and off worked, with `code` 0 and an `ATTR_PUSH_EVENT`).
 

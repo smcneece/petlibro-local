@@ -290,7 +290,7 @@ function buildOverviewTab(device) {
   return `<div class="detail-stats">
     <div class="detail-stat">
       <div class="detail-stat-label">${t("overview.water_level")}</div>
-      <div class="detail-stat-value accent">${escHtml(fmtWater(device.currentWeight ?? null))}</div>
+      <div class="detail-stat-value accent">${escHtml(fmtWater(device.water_ml ?? null))}</div>
     </div>
     <div class="detail-stat">
       <div class="detail-stat-label">${t("overview.filter_due")}</div>
@@ -522,7 +522,7 @@ function buildMaintenanceTab(device) {
   const cleanDays = cleaningDaysRemaining(device);
   const cleanInterval = device.cleaning_interval_days ?? 30;
   const imperial = useImperial();
-  const lowWaterGrams = device.lowWater ?? device.low_water_grams ?? 500;
+  const lowWaterGrams = device.low_water_ml ?? 500;
   const lowWaterDisplay = imperial ? (lowWaterGrams * 0.033814).toFixed(1) : lowWaterGrams;
   const lowWaterUnit = imperial ? "fl oz" : "ml";
 
@@ -563,6 +563,14 @@ function buildMaintenanceTab(device) {
     <label class="form-label">${t("maint.low_water_threshold", {unit: escHtml(lowWaterUnit)})}</label>
     <input class="form-input" id="maint-low-water" type="number" min="0" value="${lowWaterDisplay}">
   </div>
+${device.device_type === "dockstream2" ? `
+  <div class="tab-section-heading">${t("maint.empty_weight")}</div>
+  <label class="form-label">${t("maint.empty_weight_label")}</label>
+  <div style="display:flex;gap:8px;margin-bottom:8px">
+    <input class="form-input" id="maint-empty-weight" type="number" min="0" max="1500" value="${Math.round(device.empty_weight ?? 600)}" style="flex:1">
+    <button class="btn-secondary" id="btn-set-empty-weight" style="flex-shrink:0">${t("maint.set_empty_weight")}</button>
+  </div>
+  <p class="form-hint">${t("maint.empty_weight_hint")}</p>` : ""}
 
   <div class="tab-section-heading">${t("maint.drink_detection")}</div>
   <div class="form-row">
@@ -1776,11 +1784,49 @@ function wireDeviceTabHandlers(tabName) {
       lowWaterEl.onchange = async () => {
         const inputVal = parseFloat(lowWaterEl.value) || 0;
         const grams = useImperial() ? Math.round(inputVal / 0.033814) : Math.round(inputVal);
-        await api("POST", `/api/devices/${d.serial}`, { low_water_grams: grams });
+        // The field is ml of water; the fountain's own figure can include the container
+        const level = Math.round(grams + (d.low_water_offset || 0));
+        await api("POST", `/api/devices/${d.serial}`, { low_water_grams: level });
         try {
-          await api("POST", `/api/devices/${d.serial}/command`, { lowWater: grams });
+          await api("POST", `/api/devices/${d.serial}/command`, { lowWater: level });
         } catch {}
-        _patchDevice(d.serial, { low_water_grams: grams, lowWater: grams });
+        _patchDevice(d.serial, { low_water_grams: level, lowWater: level, low_water_ml: grams });
+      };
+    }
+    const emptyWeightEl = document.getElementById("maint-empty-weight");
+    const setEmptyWeight = document.getElementById("btn-set-empty-weight");
+    // Saves the weight, then takes the recalculated figures from the server
+    const saveEmptyWeight = async (grams) => {
+      try {
+        await api("POST", `/api/devices/${d.serial}`, { empty_weight_grams: grams });
+        const fresh = (await api("GET", "/api/devices")).find(x => x.serial === d.serial);
+        if (fresh) _patchDevice(d.serial, {
+          empty_weight_grams: fresh.empty_weight_grams, empty_weight: fresh.empty_weight, water_ml: fresh.water_ml,
+          low_water_ml: fresh.low_water_ml, low_water_offset: fresh.low_water_offset,
+        });
+        showToast(t("maint.empty_weight_saved", {grams: Math.round(grams)}));
+        renderDeviceTab("maintenance");
+      } catch(e) { alert(t("overview.cmd_failed", {error: e.message})); }
+    };
+    if (emptyWeightEl) {
+      emptyWeightEl.onchange = () => {
+        const val = parseFloat(emptyWeightEl.value);
+        if (!(val >= 0 && val <= 1500)) { alert(t("maint.empty_weight_range")); return; }
+        saveEmptyWeight(Math.round(val));
+      };
+    }
+    if (setEmptyWeight) {
+      setEmptyWeight.onclick = async () => {
+        let now = null;
+        try { now = (await api("GET", "/api/devices")).find(x => x.serial === d.serial); } catch {}
+        const reading = now?.online ? now.currentWeight : null;
+        // Both measured containers weigh about 600 g; anything far off is a lifted or filled one
+        if (!(reading >= 400 && reading <= 900)) {
+          alert(t("maint.empty_weight_unlikely", {grams: reading ?? "-"}));
+          return;
+        }
+        if (!await plConfirm({message: t("maint.empty_weight_confirm", {grams: Math.round(reading)}), confirmText: t("maint.set_empty_weight"), cancelText: t("common.cancel")})) return;
+        saveEmptyWeight(reading);
       };
     }
     const minDrinkEl = document.getElementById("maint-min-drink");
