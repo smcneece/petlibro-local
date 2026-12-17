@@ -45,13 +45,13 @@ function openDeviceModal(device) {
   }
 
   // Device clock vs real time, from heartbeats. Positive = device is slow.
-  // The add-on pushes a correction itself past ~30s, so this normally reads
-  // "in sync"; a lingering large value means the device ignored the push.
+  // Uses the same Clock Correction Threshold as the correction itself, so this
+  // normally reads "in sync".
   const clockEl = document.getElementById("detail-clock");
   const off = device.clock_offset_secs;
   if (device.online && off != null) {
     const mag = Math.abs(off) >= 120 ? `${Math.round(Math.abs(off) / 60)}m` : `${Math.abs(off)}s`;
-    clockEl.textContent = Math.abs(off) <= 30 ? `🕒 ${t("clock.synced")}`
+    clockEl.textContent = Math.abs(off) <= (_settings.clock_correction_threshold_secs ?? 30) ? `🕒 ${t("clock.synced")}`
       : off > 0 ? `🕒 ${t("clock.slow", { n: mag })}` : `🕒 ${t("clock.fast", { n: mag })}`;
     clockEl.style.display = "";
   } else {

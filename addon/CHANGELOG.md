@@ -2,6 +2,9 @@
 
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
+## Unreleased
+- New setting: Clock Correction Threshold, under Settings > General (5 to 300 seconds; default 30, the old fixed value, so nothing changes unless you set it). It is how far a device's clock may differ from this server's clock before it is corrected, measured per device, not between two feeders. Feeders drop food by their own clock: a feeder that came back 28 seconds slow after a power cut stayed 28 seconds late at every meal, because 28 is within 30; at 10 it is eligible for correction. The device card's clock status uses the same threshold. Small offsets include network delay, so lower values can trigger more corrections. The existing checks that hold a correction when it would skip or repeat a meal still apply
+
 ## 2026.12.3
 - Fixed: Water Level read about 600 ml too high on the Dockstream 2 and the 2.5 L Dockstream (WF01), because the fountain weighs its container along with the water (reported and measured by Peter1994). The container's weight is now taken off in the app and in Home Assistant. 600 g is used for both models; for an exact figure, the Maintenance tab has a new Empty Container setting. **Your Water Level will drop by about 600 ml once after updating**, so adjust any automation that compares it with a number. Drinks were never affected. The cordless and RFID fountains are unchanged, since I have no empty reading from either
 - Fixed: the Low water alert could never go off on the 2.5 L Dockstream while its container was on, because its alert level is less than the empty container weighs. On the Dockstream 2 it goes off at the same point as before. The Alert Threshold in the Maintenance tab is now the amount of water left, so it shows a lower number than before on the Dockstream 2

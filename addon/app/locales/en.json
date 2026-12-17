@@ -40,6 +40,8 @@
   "settings.tz_heading": "Feeder Timezone",
   "settings.tz_label": "Timezone",
   "settings.tz_hint": "Enter schedule times in local time. Saved schedules follow daylight saving changes in this timezone. Changing the timezone keeps existing UTC times, so displayed local meal times may change; check and correct them before saving.",
+  "settings.clock_correction_threshold": "Clock Correction Threshold (seconds)",
+  "settings.clock_correction_threshold_hint": "How far a device's clock may differ from this server's clock before it is corrected (5 to 300, default 30). Lower values can trigger more corrections, since the measured difference includes network delay.",
   "settings.language": "Language",
   "settings.save": "Save",
   "settings.saved": "✓ Saved",

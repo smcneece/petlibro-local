@@ -11,6 +11,7 @@ import datetime
 import json
 import logging
 import os
+import re
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +35,33 @@ DEFAULT_SETTINGS = {
     "notify_push_format": "",
     "notify_push_token": "",
     "local_audio_base_url": "",
+    "clock_correction_threshold_secs": 30,
 }
+
+CLOCK_CORRECTION_THRESHOLD_RANGE = (5, 300)
+
+
+def normalize_clock_correction_threshold(val):
+    """Whole seconds clamped to 5..300, or None if val is not a whole number
+    (bools, fractions and anything but plain ASCII digits are refused)."""
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, str):
+        text = val.strip()
+        if not re.fullmatch(r"-?[0-9]+", text):
+            return None
+        try:
+            val = int(text)
+        except ValueError:  # longer than int() converts
+            return None
+    elif isinstance(val, float):
+        if not val.is_integer():  # also False for inf and NaN
+            return None
+        val = int(val)
+    elif not isinstance(val, int):
+        return None
+    low, high = CLOCK_CORRECTION_THRESHOLD_RANGE
+    return max(low, min(high, val))
 
 ALLOWED_SETTINGS = set(DEFAULT_SETTINGS.keys()) | {"feeder_timezone"}
 
@@ -214,9 +241,17 @@ def _env_fallback(settings: dict) -> dict:
     return settings
 
 
+def _apply_clock_threshold_default(settings: dict) -> None:
+    """A bad value hand-edited into the data file reads as the default."""
+    key = "clock_correction_threshold_secs"
+    value = normalize_clock_correction_threshold(settings[key])
+    settings[key] = DEFAULT_SETTINGS[key] if value is None else value
+
+
 def get_settings(include_env_fallback: bool = True) -> dict:
     stored = _load().get("settings", {})
     settings = _env_overlay({**DEFAULT_SETTINGS, **stored})
+    _apply_clock_threshold_default(settings)
     return _env_fallback(settings) if include_env_fallback else settings
 
 
@@ -225,9 +260,15 @@ def save_settings(updates: dict) -> dict:
     current = {**DEFAULT_SETTINGS, **data.get("settings", {})}
     for key, val in updates.items():
         if key in ALLOWED_SETTINGS:
+            if key == "clock_correction_threshold_secs":
+                val = normalize_clock_correction_threshold(val)
+                if val is None:
+                    _LOGGER.warning("Ignoring clock_correction_threshold_secs=%r: not a whole number", updates[key])
+                    continue
             current[key] = val
     data["settings"] = current
     _save(data)
+    _apply_clock_threshold_default(current)
     return current
 
 

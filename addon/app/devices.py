@@ -61,10 +61,19 @@ FOUNTAIN_DRINK_DEDUP_SECS = 15  # ignore a second qualifying weight-drop this so
 # one. Now used two ways: one push whenever a device comes back online, and
 # detect-and-correct (see _check_device_clock): every heartbeat carries the
 # device's own clock, so a correction is pushed only when it's actually off
-# by more than CLOCK_OFFSET_THRESHOLD_SECS. No blanket periodic push.
+# by more than the clock correction threshold. No blanket periodic push.
 ENABLE_PROACTIVE_NTP_PUSH = True
 
-CLOCK_OFFSET_THRESHOLD_SECS = 30
+# Seconds a device's clock may be off before it is corrected: the
+# clock_correction_threshold_secs setting, applied at startup and on every save.
+_clock_threshold_secs = 30
+
+
+def set_clock_correction_threshold(secs: int) -> None:
+    global _clock_threshold_secs
+    _clock_threshold_secs = secs
+
+
 CLOCK_CORRECTION_MIN_INTERVAL_SECS = 300   # at most one correction push per device per 5 min
 CLOCK_CORRECTION_MAX_TRIES = 3             # give up after this many pushes that don't fix it
 CLOCK_CORRECTION_BACKOFF_SECS = 3600       # then leave the device alone for an hour
@@ -2964,7 +2973,7 @@ async def _respond_ntp(request_topic: str, device_ts_ms=None) -> None:
         req_offset = round(_t.time() - device_ts_ms / 1000.0)
         _ntp_logger.info("NTP request from %s... (%s) carried a clock %+ds off",
                          serial[:6], _device_name(serial), req_offset)
-        if abs(req_offset) <= CLOCK_OFFSET_THRESHOLD_SECS:
+        if abs(req_offset) <= _clock_threshold_secs:
             calibration = False
         else:
             reason, _ = _clock_hold_reason(serial, req_offset, _t.time())
@@ -2985,7 +2994,7 @@ async def _respond_ntp(request_topic: str, device_ts_ms=None) -> None:
                 and isinstance(device_ts_ms, (int, float)) and device_ts_ms > 1e12):
             import time as _t
             req_offset = round(_t.time() - device_ts_ms / 1000.0)
-            if abs(req_offset) > CLOCK_OFFSET_THRESHOLD_SECS:
+            if abs(req_offset) > _clock_threshold_secs:
                 # Always logged (not just when a meal is at stake): comparing this
                 # with the first heartbeat after the reply shows whether the
                 # feeder actually applied the reply (see CLOCK OFF lines).
@@ -3149,7 +3158,7 @@ async def _notify_skipped_feeds(serial: str, offset: int, meals: list) -> None:
 async def _check_device_clock(serial: str, device_ts_ms) -> None:
     """Compares a heartbeat's own timestamp to real time. Every heartbeat
     carries the device's clock, so a wrong one is visible within about a
-    minute. If it's off by more than CLOCK_OFFSET_THRESHOLD_SECS, pushes a
+    minute. If it's off by more than the clock correction threshold, pushes a
     time sync (rate limited, with backoff if the device doesn't take it).
     Positive offset means the device clock is slow."""
     import time as _t
@@ -3161,7 +3170,7 @@ async def _check_device_clock(serial: str, device_ts_ms) -> None:
     if _devices.get(serial, (None, None))[1] == "polar":
         return  # reported only, never corrected (see device_types/feeders/polar.py)
     fix = _clock_fix_state.setdefault(serial, {"last_push": 0.0, "tries": 0, "backoff_until": 0.0})
-    if abs(offset) <= CLOCK_OFFSET_THRESHOLD_SECS:
+    if abs(offset) <= _clock_threshold_secs:
         fix["tries"] = 0
         fix.pop("held_since", None)
         return
