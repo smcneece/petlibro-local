@@ -266,6 +266,18 @@ def get_pets() -> dict:
     return _load().get("pets", {})
 
 
+def set_last_paired_rfid_tag(serial: str, tag: str) -> None:
+    """The last collar tag this app paired with a One RFID feeder (the feeder
+    does not report the tag it holds). Set only after the feeder confirmed it,
+    so it is not one of the fields the device settings POST may write."""
+    data = _load()
+    dev = data.get("devices", {}).get(serial)
+    if dev is None:
+        return
+    dev["last_paired_rfid_tag"] = tag
+    _save(data)
+
+
 def save_pet(pet_id: str, fields: dict) -> dict:
     data = _load()
     pets = data.setdefault("pets", {})
