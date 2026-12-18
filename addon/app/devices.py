@@ -1490,8 +1490,14 @@ def _rfid_code(reply: dict | None) -> int | None:
     return code if type(code) is int else None
 
 
+def _pet_tag(pet: dict) -> str:
+    """A pet's stored tag as a string, like the eating-event handler compares it."""
+    tag = pet.get("rfid_tag")
+    return "" if tag is None else str(tag)
+
+
 def _pet_with_tag(pets: dict, tag: str, other_than: str | None = None) -> str | None:
-    return next((pid for pid, p in pets.items() if p.get("rfid_tag") == tag and pid != other_than), None)
+    return next((pid for pid, p in pets.items() if _pet_tag(p) == tag and pid != other_than), None)
 
 
 def _handle_rfid_reply(serial: str, data: dict) -> None:
@@ -1609,9 +1615,9 @@ def _link_rfid_pet(pet_id: str | None, tag: str) -> dict:
         return {"pet_linked": False, "pet_note": "pet_removed"}
     if _pet_with_tag(pets, tag, other_than=pet_id):
         return {"pet_linked": False, "pet_note": "tag_taken"}
-    if pets[pet_id].get("rfid_tag") != tag:
+    if _pet_tag(pets[pet_id]) != tag:
         _storage.save_pet(pet_id, {"rfid_tag": tag})
-        if _storage.get_pets().get(pet_id, {}).get("rfid_tag") != tag:   # storage swallows write errors
+        if _pet_tag(_storage.get_pets().get(pet_id, {})) != tag:   # storage swallows write errors
             return {"pet_linked": False, "pet_note": "save_failed"}
         schedule_ha_pets_publish()
     return {"pet_linked": True}
@@ -1642,8 +1648,9 @@ async def _rfid_run(serial: str, attempt: _RfidAttempt) -> None:
         attempt.state = "pairing"
         await _rfid_add(serial, attempt, tag)
         _LOGGER.info("Paired collar ...%s with %s...", tag[-4:], serial[:6])
-        _storage.set_last_paired_rfid_tag(serial, tag)
-        state, result = "done", {"tag": tag, **_link_rfid_pet(attempt.pet_id, tag)}
+        result = {"tag": tag, **_link_rfid_pet(attempt.pet_id, tag)}
+        _storage.set_last_paired_rfid_tag(serial, tag, linked=result["pet_linked"])
+        state = "done"
     except _RfidCancelled:
         state, result = "cancelled", {"message": "Pairing cancelled."}
     except RfidError as exc:
@@ -2330,7 +2337,10 @@ def _handle_message(serial: str, topic_str: str, raw: str):
                                  if str(p.get("rfid_tag", "")) == act_tag),
                                 None,
                             )
-                            if pet_id is None:
+                            # A collar paired from this app without a pet stays unlinked.
+                            unlinked = (cfg.get("last_paired_rfid_unlinked")
+                                        and cfg.get("last_paired_rfid_tag") == act_tag)
+                            if pet_id is None and not unlinked:
                                 pet_ids = cfg.get("pet_ids", [])
                                 pet_id  = pet_ids[0] if pet_ids else None
                             # Auto-save tag to pet profile if not already stored

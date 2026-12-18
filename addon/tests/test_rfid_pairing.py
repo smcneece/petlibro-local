@@ -90,7 +90,7 @@ async def until(condition, timeout=1.0):
             await asyncio.sleep(0)
 
 
-async def pair(pet_id="bella"):
+async def pair(pet_id: str | None = "bella"):
     """Start a pairing and wait for it to finish; return its final status."""
     start = devices.rfid_pair_start(SERIAL, pet_id)
     await attempt().task
@@ -455,6 +455,62 @@ def test_only_one_rfid_feeders_and_only_when_online(feeder, monkeypatch):
     with pytest.raises(devices.RfidError, match="One RFID"):
         devices.rfid_pair_start(SERIAL, "bella")
     assert feeder.sent == []
+
+
+def test_a_collar_stored_as_a_number_on_another_pet_is_still_refused(feeder):
+    data = storage._load()
+    data["pets"]["luna"]["rfid_tag"] = int(LUNA_TAG)      # e.g. set through the pets API as a number
+    storage._save(data)
+    feeder.discovery_rfids = [LUNA_TAG]
+    assert_nothing_paired(feeder, run(pair("bella")), "belongs to Luna")
+
+
+def test_repairing_a_collar_stored_as_a_number_links_it(feeder):
+    data = storage._load()
+    data["pets"]["bella"]["rfid_tag"] = int(OLD)
+    storage._save(data)
+    feeder.discovery_rfids = [OLD]
+    s = run(pair())
+    assert (s["state"], s["pet_linked"]) == ("done", True)
+
+
+EAT_POST = f"dl/PLAF301/{SERIAL}/device/event/post"
+
+
+def eat(tag):
+    """A cat with this collar eats long enough to count as a visit."""
+    async def scenario():
+        for action in ("NEAR", "LEAVE"):
+            devices._handle_message(SERIAL, EAT_POST, json.dumps(
+                {"cmd": "PET_IDENTIFY_EVENT", "rfid": tag, "type": action}))
+    run(scenario())
+
+
+@pytest.fixture
+def feeder_linked_to_bella(feeder):
+    storage.save_device(SERIAL, {"pet_ids": ["bella"], "min_eating_secs": 0})
+    return feeder
+
+
+def test_a_collar_paired_without_a_pet_is_not_given_to_the_feeders_pet(feeder_linked_to_bella):
+    feeder_linked_to_bella.discovery_rfids = [NEW]
+    assert run(pair(None))["pet_linked"] is False
+    eat(NEW)
+    assert pet_tag("bella") == OLD                          # not overwritten by the first linked pet
+    visit = [e for e in storage.get_feeder_log(SERIAL) if e.get("type") == "pet_eating"][0]   # newest first
+    assert (visit.get("rfid_tag"), visit.get("pet_id")) == (NEW, None)
+
+
+def test_an_unknown_collar_that_was_not_paired_here_is_still_learned(feeder_linked_to_bella):
+    eat(NEW)                                                 # existing behaviour: first linked pet
+    assert pet_tag("bella") == NEW
+
+
+def test_pairing_the_collar_to_a_pet_later_ends_the_unlinked_state(feeder_linked_to_bella):
+    feeder_linked_to_bella.discovery_rfids = [NEW]
+    run(pair(None))
+    assert run(pair("bella"))["pet_linked"] is True
+    assert not storage.get_devices()[SERIAL].get("last_paired_rfid_unlinked")
 
 
 def test_save_device_ignores_last_paired_rfid_tag(feeder):
