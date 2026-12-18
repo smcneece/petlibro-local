@@ -7,10 +7,12 @@ Device-type-specific logic (alerts, intake tracking) lives in device_types/.
 
 import asyncio
 import collections
+import contextlib
 import json
 import logging
 import logging.handlers
 import os
+import uuid
 
 import aiomqtt
 import device_types as _device_types
@@ -1422,6 +1424,282 @@ async def _publish_alert_states(serial: str, cfg: dict | None = None):
         _LOGGER.exception("Failed to publish alert states for %s...", serial[:6])
 
 
+# ── Collar (RFID tag) pairing, One RFID ───────────────────────────────────
+# Wire format and what was observed: docs/mqtt-protocol.md, "Collar (RFID tag)
+# pairing". One background task per feeder: wait for a collar, check it, pair
+# that one tag (several in one command left only the last one working), then
+# send STOP. The web UI starts it, polls its status and can cancel it while it
+# still waits for a collar.
+RFID_DISCOVER_TIMEOUT_SECS = 60
+RFID_ACK_TIMEOUT_SECS = 15
+RFID_STOP_SEND_TIMEOUT_SECS = 5
+_RFID_CMDS = frozenset({"DISCOVERY_RFID_SERVICE", "ADD_OR_UPDATE_RFID_SERVICE",
+                        "DEL_RFID_SERVICE", "DISCOVERY_STOP_SERVICE"})
+_rfid_pending: dict[tuple[str, str, str], asyncio.Future] = {}   # (serial, cmd, msgId) -> reply
+_rfid_attempts: dict[str, "_RfidAttempt"] = {}                   # serial -> latest attempt
+
+
+class RfidError(Exception):
+    """A pairing that did not work; the text is ours and safe to show."""
+    status = 400
+
+
+class RfidBusy(RfidError):
+    status = 409
+
+
+class RfidTooLate(RfidError):
+    status = 409
+
+
+class RfidNotFound(RfidError):
+    status = 404
+
+
+class _RfidCancelled(Exception):
+    """The user cancelled while the feeder was still waiting for a collar."""
+
+
+class _RfidAttempt:
+    def __init__(self, pet_id: str | None):
+        self.id = uuid.uuid4().hex
+        self.pet_id = pet_id
+        self.state = "waiting"            # waiting -> pairing -> done | failed | cancelled
+        self.result: dict = {}
+        self.cancel_requested = asyncio.Event()
+        self.closing = False              # outcome decided, STOP still going out
+        self.msg_id: str | None = None    # msgId of the current request; STOP reuses it
+        self.stop_sent = False
+        self.task: asyncio.Task | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.state in ("waiting", "pairing")
+
+    def view(self) -> dict:
+        return {"attempt": self.id, "state": self.state, "pet_id": self.pet_id, **self.result}
+
+
+def _valid_rfid_tag(tag) -> bool:
+    return isinstance(tag, str) and 6 <= len(tag) <= 20 and tag.isascii() and tag.isdigit()
+
+
+def _rfid_code(reply: dict | None) -> int | None:
+    """The reply's code if it is a real int (not True or "0"), else None."""
+    code = (reply or {}).get("code")
+    return code if type(code) is int else None
+
+
+def _pet_tag(pet: dict) -> str:
+    """A pet's stored tag as a string, like the eating-event handler compares it."""
+    tag = pet.get("rfid_tag")
+    return "" if tag is None else str(tag)
+
+
+def _pet_with_tag(pets: dict, tag: str, other_than: str | None = None) -> str | None:
+    return next((pid for pid, p in pets.items() if _pet_tag(p) == tag and pid != other_than), None)
+
+
+def _handle_rfid_reply(serial: str, data: dict) -> None:
+    cmd, msg_id = data.get("cmd"), data.get("msgId")
+    _LOGGER.info("%s reply from %s...: code=%s", cmd, serial[:6], data.get("code"))
+    fut = _rfid_pending.get((serial, cmd, msg_id)) if isinstance(msg_id, str) else None
+    if fut and not fut.done():
+        fut.set_result(data)
+
+
+@contextlib.contextmanager
+def _rfid_expect(serial: str, cmd: str, msg_id: str):
+    """Register for the reply to (cmd, msg_id) before the request goes out."""
+    key = (serial, cmd, msg_id)
+    fut = asyncio.get_running_loop().create_future()
+    _rfid_pending[key] = fut
+    try:
+        yield fut
+    finally:
+        _rfid_pending.pop(key, None)
+
+
+async def _rfid_wait(fut: asyncio.Future, timeout: float, cancel: asyncio.Event | None = None) -> dict | None:
+    """The reply, or None on timeout. Raises _RfidCancelled if cancel is set first."""
+    waiters = {fut}
+    cancel_wait = asyncio.ensure_future(cancel.wait()) if cancel else None
+    if cancel_wait:
+        waiters.add(cancel_wait)
+    try:
+        await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        if cancel_wait:
+            cancel_wait.cancel()
+    if fut.done():
+        return fut.result()
+    if cancel and cancel.is_set():
+        raise _RfidCancelled()
+    return None
+
+
+async def _rfid_send(serial: str, payload: dict) -> None:
+    # The payload's msgId overrides send_command's own (its payload is spread last).
+    _LOGGER.info("Sending %s to %s...", payload["cmd"], serial[:6])
+    if not await send_command(serial, payload):
+        raise RfidError("Could not send the command to the feeder.")
+
+
+async def _rfid_send_stop(serial: str, msg_id: str) -> bool:
+    """End pairing mode, best effort: False if the publish failed or took
+    longer than RFID_STOP_SEND_TIMEOUT_SECS. Task cancellation still propagates."""
+    try:
+        return await asyncio.wait_for(
+            send_command(serial, {"cmd": "DISCOVERY_STOP_SERVICE", "msgId": msg_id}),
+            RFID_STOP_SEND_TIMEOUT_SECS)
+    except TimeoutError:
+        return False
+    except Exception:
+        _LOGGER.exception("Could not end pairing mode on %s...", serial[:6])
+        return False
+
+
+async def _rfid_discover(serial: str, attempt: _RfidAttempt) -> str:
+    """Wait for a collar held to the reader and return its tag."""
+    attempt.msg_id = uuid.uuid4().hex
+    request = {"cmd": "DISCOVERY_RFID_SERVICE", "msgId": attempt.msg_id}
+    with _rfid_expect(serial, request["cmd"], attempt.msg_id) as fut:
+        await _rfid_send(serial, request)
+        reply = await _rfid_wait(fut, RFID_DISCOVER_TIMEOUT_SECS, attempt.cancel_requested)
+    if reply is None:
+        raise RfidError("No collar was read. Hold the collar flat against the front of the feeder and try again.")
+    rfids = reply.get("rfids")
+    if (_rfid_code(reply) != 0 or not isinstance(rfids, list) or not rfids
+            or not all(_valid_rfid_tag(t) for t in rfids)):
+        raise RfidError("The feeder could not read the collar. Try again.")
+    if len(set(rfids)) > 1:
+        raise RfidError("More than one collar was read. Hold only one collar near the feeder.")
+    return rfids[0]
+
+
+def _check_rfid_owner(pet_id: str | None, tag: str) -> None:
+    """Refuse a collar that belongs to a different pet than the one picked."""
+    import storage as _storage
+    pets = _storage.get_pets()
+    owner = _pet_with_tag(pets, tag, other_than=pet_id)
+    if pet_id and owner:
+        raise RfidError(f"This collar belongs to {pets[owner].get('name') or 'another pet'}. "
+                        "Pick that pet, or remove the tag from its profile first.")
+
+
+async def _rfid_add(serial: str, attempt: _RfidAttempt, tag: str) -> None:
+    """Pair the tag. STOP goes out straight after ADD with the same msgId, as
+    the vendor app does; the ack may arrive while STOP is being sent."""
+    attempt.msg_id = uuid.uuid4().hex
+    request = {"cmd": "ADD_OR_UPDATE_RFID_SERVICE", "rfids": [tag], "msgId": attempt.msg_id}
+    with _rfid_expect(serial, request["cmd"], attempt.msg_id) as fut:
+        await _rfid_send(serial, request)
+        attempt.stop_sent = await _rfid_send_stop(serial, attempt.msg_id)
+        ack = await _rfid_wait(fut, RFID_ACK_TIMEOUT_SECS)
+    code = _rfid_code(ack)
+    if code is None:
+        raise RfidError("The feeder did not confirm the pairing, so it is not known whether the collar "
+                        "was paired. Try again.")
+    if code != 0:
+        raise RfidError(f"The feeder refused the pairing (code {code}).")
+
+
+def _link_rfid_pet(pet_id: str | None, tag: str) -> dict:
+    """After the feeder confirmed: store the tag on the pet, if that is still
+    right. The pets are read again, as they may have changed during the wait."""
+    import storage as _storage
+    if not pet_id:
+        return {"pet_linked": False}
+    pets = _storage.get_pets()
+    if pet_id not in pets:
+        return {"pet_linked": False, "pet_note": "pet_removed"}
+    if _pet_with_tag(pets, tag, other_than=pet_id):
+        return {"pet_linked": False, "pet_note": "tag_taken"}
+    if _pet_tag(pets[pet_id]) != tag:
+        _storage.save_pet(pet_id, {"rfid_tag": tag})
+        if _pet_tag(_storage.get_pets().get(pet_id, {})) != tag:   # storage swallows write errors
+            return {"pet_linked": False, "pet_note": "save_failed"}
+        schedule_ha_pets_publish()
+    return {"pet_linked": True}
+
+
+async def _rfid_close(serial: str, attempt: _RfidAttempt, state: str, result: dict) -> None:
+    """Send STOP (retried once) before the outcome is shown. Until then the
+    attempt counts as running, so a new pairing can't start before this STOP."""
+    attempt.closing = True
+    try:
+        if not attempt.stop_sent:
+            for _ in range(2):
+                if await _rfid_send_stop(serial, attempt.msg_id):
+                    break
+    finally:
+        attempt.state, attempt.result = state, result
+        _LOGGER.info("Collar pairing on %s...: %s", serial[:6], state)
+
+
+async def _rfid_run(serial: str, attempt: _RfidAttempt) -> None:
+    import storage as _storage
+    state, result = "failed", {"message": "Pairing failed."}
+    try:
+        tag = await _rfid_discover(serial, attempt)
+        _check_rfid_owner(attempt.pet_id, tag)
+        if attempt.cancel_requested.is_set():   # cancelled in the same moment the collar was read
+            raise _RfidCancelled()
+        attempt.state = "pairing"
+        await _rfid_add(serial, attempt, tag)
+        _LOGGER.info("Paired collar ...%s with %s...", tag[-4:], serial[:6])
+        result = {"tag": tag, **_link_rfid_pet(attempt.pet_id, tag)}
+        _storage.set_last_paired_rfid_tag(serial, tag, linked=result["pet_linked"])
+        state = "done"
+    except _RfidCancelled:
+        state, result = "cancelled", {"message": "Pairing cancelled."}
+    except RfidError as exc:
+        result = {"message": str(exc)}
+    except asyncio.CancelledError:
+        result = {"message": "Pairing was interrupted."}
+        raise
+    except Exception:
+        _LOGGER.exception("Collar pairing on %s... failed", serial[:6])
+    finally:
+        await _rfid_close(serial, attempt, state, result)
+
+
+def rfid_pair_start(serial: str, pet_id: str | None = None) -> dict:
+    """Start pairing the next collar held to the feeder (up to
+    RFID_DISCOVER_TIMEOUT_SECS). The collar paired before stops opening the lid.
+    After the feeder confirms, the tag is recorded for the feeder and, if still
+    safe, on pet_id. Poll rfid_pair_status for the outcome."""
+    import storage as _storage
+    if _devices.get(serial, (None, None))[1] != "one_rfid":
+        raise RfidError("Collar pairing is only available on the One RFID feeder.")
+    if not _online.get(serial):
+        raise RfidError("The feeder is offline.")
+    if pet_id and pet_id not in _storage.get_pets():
+        raise RfidError("Unknown pet.")
+    current = _rfid_attempts.get(serial)
+    if current and current.running:
+        raise RfidBusy("A pairing is already running on this feeder.")
+    attempt = _RfidAttempt(pet_id or None)
+    _rfid_attempts[serial] = attempt
+    attempt.task = asyncio.ensure_future(_rfid_run(serial, attempt))
+    return attempt.view()
+
+
+def rfid_pair_status(serial: str) -> dict:
+    attempt = _rfid_attempts.get(serial)
+    return attempt.view() if attempt else {"state": "none"}
+
+
+def rfid_pair_cancel(serial: str, attempt_id) -> None:
+    """Cancel the given attempt while the feeder still waits for a collar."""
+    attempt = _rfid_attempts.get(serial)
+    if attempt is None or attempt.id != attempt_id or not attempt.running or attempt.closing:
+        raise RfidNotFound("No such pairing is running.")
+    if attempt.state != "waiting":
+        raise RfidTooLate("Too late to cancel: the collar is already being paired.")
+    attempt.cancel_requested.set()
+
+
 # ── HA command handling ────────────────────────────────────────────────────
 
 async def _set_display_switch(serial: str, on: bool) -> bool:
@@ -1971,6 +2249,11 @@ def _handle_message(serial: str, topic_str: str, raw: str):
     if _devices.get(serial, (None, None))[1] == "polar" and _handle_polar_message(serial, topic_str, data, cmd):
         return
 
+    if cmd in _RFID_CMDS:
+        _handle_rfid_reply(serial, data)
+        _mark_online(serial)
+        return
+
     if cmd == "NTP":
         _LOGGER.info("NTP request from %s...", serial[:6])
         _ntp_logger.info("REQUEST from %s... (%s)", serial[:6], _device_name(serial))
@@ -2054,7 +2337,10 @@ def _handle_message(serial: str, topic_str: str, raw: str):
                                  if str(p.get("rfid_tag", "")) == act_tag),
                                 None,
                             )
-                            if pet_id is None:
+                            # A collar paired from this app without a pet stays unlinked.
+                            unlinked = (cfg.get("last_paired_rfid_unlinked")
+                                        and cfg.get("last_paired_rfid_tag") == act_tag)
+                            if pet_id is None and not unlinked:
                                 pet_ids = cfg.get("pet_ids", [])
                                 pet_id  = pet_ids[0] if pet_ids else None
                             # Auto-save tag to pet profile if not already stored

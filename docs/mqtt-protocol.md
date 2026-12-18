@@ -88,6 +88,17 @@ Commands, all sent on `service/sub`:
 | `ATTR_SET_SERVICE` | `screenDisplaySwitch`, `screenDisplayAgingType`, `screenDisplayStart/EndTime` and `Utc` twins, `screenDisplayInterval` | LED display on/off and hours (One RFID). A change is sent as the switch off then on. |
 | `DISPLAY_MATRIX_SERVICE` | `screenDisplayMatrix` (frames), `screenDisplayNumber`, `screenDisplayId`, `screenDisplayInterval`, `displayScene` (`USER_CUSTOM` or `PET_NAME`), `subNum`, `subIndex`, `loopDisplay` | Scrolling text or animation on the LED matrix. Frames go in chunks of 20, up to 140 in total. |
 
+**Collar (RFID tag) pairing** (observed, One RFID fw 3.0.72): captured from the vendor app's pairing through a logging relay, then replayed from this app with no cloud. All sent on `service/sub`; the device answers with the same `cmd` and `msgId`.
+
+| `cmd` | Fields | Answer |
+|-------|--------|--------|
+| `DISCOVERY_RFID_SERVICE` | | On `service/post`: `code` 0 and `rfids`, the tag held to the reader. The answer only comes once a collar is there (4 s after the request in the capture), so wait for it. |
+| `ADD_OR_UPDATE_RFID_SERVICE` | `rfids`: list of tags | On `system/post`: `code` 0. A collar paired with the vendor app stopped opening the lid after one command with `[that tag, another tag]`; only the last tag opened it afterwards (fw 3.0.72). So send one tag. |
+| `DISCOVERY_STOP_SERVICE` | | Ends pairing mode. The vendor app sends it straight after `ADD_OR_UPDATE_RFID_SERVICE` with the same `msgId`. No answer to it was observed. |
+| `DEL_RFID_SERVICE` | `rfid`: one tag | On `system/post`: `code` 0. The vendor app sent it for the old tag before pairing a new one. Seen in the capture only, not replayed: pairing a new tag already stopped the old one working. |
+
+No readback of the stored tag was observed, so the app remembers the last tag it paired itself (`last_paired_rfid_tag` on the device). Discovery and pairing each get a new `msgId`; STOP reuses the latest one. A reply is only accepted when its `cmd` and `msgId` match the request.
+
 Events the device sends on `event/post`:
 
 | `cmd` | Fields | Meaning |
@@ -101,7 +112,7 @@ Events the device sends on `event/post`:
 
 `powerType` is 2 on battery and 3 on AC on the One RFID (confirmed by cutting power). The Granary and Polar only ever showed 1, so do not read it the same way there.
 
-Source: `addon/app/devices.py` (search `send_feeding_plans`, `send_display`, `_handle_message`) and `addon/app/display_matrix.py`.
+Source: `addon/app/devices.py` (search `send_feeding_plans`, `send_display`, `rfid_pair`, `_handle_message`) and `addon/app/display_matrix.py`.
 
 ## Fountains (PLWF105, PLWF106, PLWF116, PLWF305)
 

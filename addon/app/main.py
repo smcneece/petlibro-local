@@ -487,6 +487,47 @@ async def handle_api_device_command(request):
         return web.Response(status=400, text="Bad request")
 
 
+async def _json_object(request):
+    """The request body if it is a JSON object, else None (answered with 400)."""
+    try:
+        body = await request.json()
+    except ValueError:
+        return None
+    except Exception:
+        _LOGGER.exception("Could not read the request body for %s...", request.match_info["serial"][:6])
+        return None
+    return body if isinstance(body, dict) else None
+
+
+async def handle_api_rfid_pair_start(request):
+    """Collar pairing, body {"pet_id": "..." or null}. Starts it and returns at
+    once (202); the UI then polls GET .../rfid/pair until it has finished."""
+    body = await _json_object(request)
+    pet_id = body.get("pet_id") if body else None
+    if body is None or not isinstance(pet_id, (str, type(None))):
+        return web.Response(status=400, text="Bad request")
+    try:
+        return web.json_response(devices.rfid_pair_start(request.match_info["serial"], pet_id), status=202)
+    except devices.RfidError as exc:
+        return web.Response(status=exc.status, text=str(exc))
+
+
+async def handle_api_rfid_pair_status(request):
+    return web.json_response(devices.rfid_pair_status(request.match_info["serial"]))
+
+
+async def handle_api_rfid_pair_cancel(request):
+    """Body {"attempt": "<id from the start response>"}; only that pairing is cancelled."""
+    body = await _json_object(request)
+    if body is None:
+        return web.Response(status=400, text="Bad request")
+    try:
+        devices.rfid_pair_cancel(request.match_info["serial"], body.get("attempt"))
+    except devices.RfidError as exc:
+        return web.Response(status=exc.status, text=str(exc))
+    return web.json_response({"result": "cancelled"})
+
+
 async def handle_api_animations_get(request):
     import animations
     presets = [{**p, "key": "p:" + p["id"], "custom": False} for p in animations.list_presets()]
@@ -1135,6 +1176,9 @@ def main():
     app.router.add_post("/api/devices/{serial}",         handle_api_device_post)
     app.router.add_delete("/api/devices/{serial}",        handle_api_device_delete)
     app.router.add_post("/api/devices/{serial}/command",  handle_api_device_command)
+    app.router.add_post("/api/devices/{serial}/rfid/pair",     handle_api_rfid_pair_start)
+    app.router.add_get("/api/devices/{serial}/rfid/pair",      handle_api_rfid_pair_status)
+    app.router.add_post("/api/devices/{serial}/rfid/cancel",   handle_api_rfid_pair_cancel)
     app.router.add_post("/api/devices/{serial}/resave-creds", handle_api_device_resave_creds)
     app.router.add_get("/api/devices/{serial}/intake",     handle_api_device_intake)
     app.router.add_get("/api/devices/{serial}/feeder-log",     handle_api_feeder_log)
