@@ -122,6 +122,8 @@ State the device reports: `currentWeight` (grams on the scale, **including the c
 
 **Dockstream 2 Cordless** (observed once, firmware 0.3.61, issue #16): it answers `ATTR_GET_SERVICE` without a weight, and sends `WATER_CAP_EVENT` about every 45 seconds with 45 samples like `{"weightPercent":70,"weight":2285,"radarDetected":false,"ts":...}`. There is no `rfid`; `radarDetected` is true while something is in front of the fountain. The radar flickers during a drink, and the weight keeps falling for 20 to 60 seconds after it goes quiet, so the app counts a drink once the radar has been quiet for 45 seconds and the weight has held still for 10. Short radar blips with no weight change happen all day. `weightPercent` stayed at 70 all day. The state message also carries `batteryState` (`CHARGED`/`CHARGING`), `lowWater`, `radarGain`, `radarSensingThreshold` and `sensingWaterDuration`.
 
+**Dockstream 2** (PLWF106, firmware 0.0.17): sends `WATER_CAP_EVENT` about every 15 seconds with 15 samples like `{"weightPercent":100,"weight":3694,"ts":...}`, with no `rfid` and no `radarDetected`. At rest the weight flickers by a gram. With nothing to mark a pet at the bowl, a drink is counted from the weight alone: a move of 3 g or more off the settled weight starts it, and the next 30 s within a gram ends it (`water_cap.py`).
+
 Source: `addon/app/devices.py`, search `_handle_fountain_drink` and `waterStopSwitch`.
 
 ## Polar Wet Food Feeder (PLAF109), early beta

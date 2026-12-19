@@ -25,6 +25,15 @@ the shape the WEIGHT_CHANGE_EVENT handler already takes, so pet attribution and 
 are shared. It is pure (no MQTT, no storage) so it can be tested without a fountain.
 How a drink ends is my reading of the capture (tag gone and the weight steady again),
 not something the firmware states.
+
+The plain Dockstream 2 (PLWF106, firmware 0.0.17) sends this message too, with neither
+`rfid` nor `radarDetected` (15 samples a second apart). With nothing to say a pet is at
+the bowl, the weight alone marks a drink: the scale counts as settled once
+PLAIN_QUIET_SAMPLES samples in a row stay within PLAIN_QUIET_G (it flickers by a gram at
+rest), a session starts when a sample is PLAIN_START_G or more off the settled weight, and
+ends at the next settled stretch. The settled weight before minus the one after is the
+drink. A paw on the plate returns to the old weight (0 g, no drink), and evaporation (about
+a gram every 20 minutes) never leaves a settled stretch.
 """
 
 STEADY_SAMPLES = 3          # consecutive no-tag samples that count as a settled weight
@@ -34,6 +43,10 @@ MAX_DRINK_G = 800           # same ceiling the other fountain path uses
 RADAR_STEADY_SAMPLES = 10   # radar fountains: a settled weight needs 10 s still (it drains slowly)
 RADAR_QUIET_SECS = 45       # and the radar quiet this long, so flickers join into one drink
 RADAR_MIN_DRINK_G = 3       # radar blips move the scale by a gram or two; below this is noise
+PLAIN_QUIET_SAMPLES = 30    # no tag or radar: settled after 30 samples (30 s) ...
+PLAIN_QUIET_G = 1           # ... within this many grams
+PLAIN_START_G = 3           # a sample this far off the settled weight starts a session
+PLAIN_TIMEOUT_SECS = 900    # give up on a session that never settles
 
 
 class Tracker:
@@ -45,6 +58,7 @@ class Tracker:
         self.latest = None        # {"weight", "percent", "ts"} of the newest sample with a weight on the scale
         self.reservoir_off = False
         self.radar_seen = None    # radar fountains: whether the newest message saw anything
+        self._quiet_ts = None     # no tag or radar: last sample of the latest settled stretch
 
     def _settled(self, n=STEADY_SAMPLES):
         r = self.recent[-n:]
@@ -71,6 +85,7 @@ class Tracker:
         samples.sort(key=lambda x: x[0])
         if any("radarDetected" in s for s in content if isinstance(s, dict)):
             self.radar_seen = any(r for *_, r in samples)
+        plain = not any("rfid" in s or "radarDetected" in s for s in content if isinstance(s, dict))
         for ts, w, tag, pct, radar in samples:
             if ts <= self.last_ts:
                 continue            # already seen (a repeated or overlapping message)
@@ -81,11 +96,17 @@ class Tracker:
                 self.session = None
                 self.stable = None
                 self.recent = []
+                self._quiet_ts = None
                 continue
             if self.reservoir_off:
                 self.reservoir_off = False
                 self.recent = []
             self.latest = {"weight": w, "percent": pct if isinstance(pct, (int, float)) and not isinstance(pct, bool) else None, "ts": ts}
+            if plain:
+                drink = self._feed_plain(ts, w)
+                if drink:
+                    drinks.append(drink)
+                continue
             if tag or radar:
                 self.recent = []
                 if self.session is None:
@@ -123,6 +144,36 @@ class Tracker:
             if settled is not None:
                 self.stable = settled
         return drinks
+
+    def _feed_plain(self, ts, w):
+        """One sample from a fountain with no tag or radar. Returns a finished drink or None."""
+        self.recent = (self.recent + [w])[-PLAIN_QUIET_SAMPLES:]
+        quiet = len(self.recent) == PLAIN_QUIET_SAMPLES and max(self.recent) - min(self.recent) <= PLAIN_QUIET_G
+        s = self.session
+        if s is None:
+            if quiet:
+                self.stable = sorted(self.recent)[PLAIN_QUIET_SAMPLES // 2]
+                self._quiet_ts = ts
+            elif self.stable is not None and abs(w - self.stable) >= PLAIN_START_G:
+                start = self._quiet_ts + 1000 if self._quiet_ts else ts
+                self.session = {"tags": {}, "start": start, "last_tag": ts, "baseline": self.stable, "radar": 0}
+            return None
+        if not quiet:
+            if ts - s["start"] > PLAIN_TIMEOUT_SECS * 1000:
+                self.session = None      # never settled (fountain moved, tank half on)
+                self.stable = None
+            return None
+        settled = sorted(self.recent)[PLAIN_QUIET_SAMPLES // 2]
+        end = ts - (PLAIN_QUIET_SAMPLES - 1) * 1000
+        grams = round(s["baseline"] - settled)
+        self.session = None
+        self.stable = settled
+        self._quiet_ts = ts
+        if grams <= 0 or grams > MAX_DRINK_G:
+            return None              # a paw or a sniff, or water poured in
+        return {"fluctuatingWeight": grams,
+                "fluctuatingSeconds": max(1, round((end - s["start"]) / 1000)),
+                "rfids": []}
 
     def _finish(self, final):
         s = self.session
