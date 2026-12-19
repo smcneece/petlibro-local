@@ -389,6 +389,25 @@ def _event_sub_topic(device_type: str, serial: str) -> str:
 
 # ── Commands ───────────────────────────────────────────────────────────────
 
+_FLOW_FIELDS = ("useWaterType", "useWaterDuration", "useWaterInterval")
+_FLOW_DEFAULTS = {"useWaterType": 0, "useWaterDuration": 15, "useWaterInterval": 15}
+
+
+def _bundle_flow_settings(serial: str, payload: dict) -> dict:
+    """A Dockstream 2 (PLWF106, firmware 0.0.17 seen) acks an ATTR_SET_SERVICE
+    carrying only useWaterType with code 0 but keeps its old flow mode; it applies
+    the change only when all three flow fields arrive together. So whenever one is
+    set, the other two are filled in from the last reported state."""
+    if not any(k in payload for k in _FLOW_FIELDS):
+        return payload
+    known = _state.get(serial, {})
+    out = dict(payload)
+    for k in _FLOW_FIELDS:
+        if k not in out:
+            out[k] = known.get(k, _FLOW_DEFAULTS[k])
+    return out
+
+
 async def send_command(serial: str, payload: dict) -> bool:
     global _client_ref
     import time
@@ -400,6 +419,8 @@ async def send_command(serial: str, payload: dict) -> bool:
     if _client_ref is None:
         _LOGGER.warning("send_command: no MQTT client")
         return False
+    if device_type in ha_mqtt._FOUNTAIN_TYPES and payload.get("cmd", "ATTR_SET_SERVICE") == "ATTR_SET_SERVICE":
+        payload = _bundle_flow_settings(serial, payload)
     if payload.get("cmd") == "MANUAL_FEEDING_SERVICE":
         # Every manual dispense (Feed Now, the calibration wizard) is
         # requested by us, unlike a scheduled feed which the feeder fires on
