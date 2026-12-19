@@ -112,7 +112,7 @@ Commands on `service/sub`, all `ATTR_SET_SERVICE` unless noted:
 | `waterStopSwitch` | Pump. 0 is on and 1 is off (inverted). |
 | `lightSwitch` | Ring light, 1 or 0. |
 | `lightAgingType` (1 static, 2 scheduled), `lightingStartTime`, `lightingEndTime`, `lightingStartTimeUtc`, `lightingEndTimeUtc`, `lightingTimes` | Light schedule. To switch it off you must resend the times with `lightAgingType` 1; the flag alone does nothing (observed). |
-| `useWaterType`, `useWaterDuration`, `useWaterInterval` | A type of 1 uses the intermittent settings, in minutes. |
+| `useWaterType`, `useWaterDuration`, `useWaterInterval` | A type of 1 uses the intermittent settings, in minutes. Send all three together: a Dockstream 2 (PLWF106, firmware 0.0.17) acks `useWaterType` on its own with `code` 0 but keeps its old mode, and keeps its old times while the type in the same message is 0 (observed). `send_command` fills in the missing fields from the last reported state. |
 | `filterLedSwitch`, `filterNextReplacementTimestamp` (ms) | Filter reminder light and due date. |
 | `{"cmd":"WEIGHT_CLR_SERVICE","threshold":550}` | Zero the scale. Replies use `code` values such as 3001, 3003 and 3007; I only have one example of each. |
 
