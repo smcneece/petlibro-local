@@ -62,6 +62,26 @@ The binary sensors above are the feeder's alert conditions (`device_class: probl
 
 Display hours, sound hours and pausing all schedules are in the app's web UI only; they are not Home Assistant entities yet.
 
+## Luma Smart Litter Box (early beta)
+
+Status only, there is nothing to control. See [Luma](luma.md).
+
+| Entity | Type | Description |
+|--------|------|-------------|
+| Activity | Sensor | idle, cleaning, leveling, emptying, paused, stopping, or working for anything else |
+| Cat Inside | Binary Sensor | On while the Luma's scale reports a cat |
+| Cat Nearby | Binary Sensor | On while something is close to the Luma |
+| Last Visit | Sensor | When the last visit started, with what the camera detected as an attribute |
+| Last Visit Duration | Sensor | Seconds |
+| Last Visit Weight | Sensor | The cat's weight in kg. Unknown if the scale gave none for that visit |
+| Visits Today | Sensor | Visits since midnight |
+| Last Cleaning | Sensor | When the last cleaning finished. One that was stopped doesn't count |
+| Door | Binary Sensor | Open or closed |
+| Auto Clean Waiting | Binary Sensor | On while automatic cleaning waits, for example because a cat is near |
+| Low Litter, Waste Bin Full, Waste Bin Missing, Fault, Filter Due | Binary Sensors | The same conditions as the alerts |
+| Cleaning Interrupted | Binary Sensor | On when the Luma reports an interrupted cleaning |
+| Filter Days Remaining | Sensor (diagnostic) | Days until the filter is due |
+
 ## Granary Smart Feeder
 
 | Entity | Type | Description |

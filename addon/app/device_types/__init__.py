@@ -12,9 +12,9 @@ from .fountains import dockstream_rfid
 from .feeders import one_rfid
 from .feeders import granary
 from .feeders import polar
-# from .litterboxes import luma  # (future)
+from .litterboxes import luma
 
-_MODULES = [dockstream2, dockstream_rfid, one_rfid, granary, polar]
+_MODULES = [dockstream2, dockstream_rfid, one_rfid, granary, polar, luma]
 
 _REGISTRY: dict = {}
 for _mod in _MODULES:

@@ -2,14 +2,14 @@
 
 The scale weighs the container along with the water. OBSERVED 2026-12 with the
 container off / on but empty: 0 / 620 g on a Dockstream 2 (PLWF106), and 6 / 599 g
-on a Dockstream 2.5L (PLWF105), which then read 1616 g with about 1 L added. Grams
+on a 2.5 L Dockstream (PLWF105), which then read 1616 g with about 1 L added. Grams
 of water are used as ml.
 
 The cordless and RFID fountains keep their reading unchanged: nobody has measured
 an empty one yet.
 """
 
-DEFAULT_EMPTY_WEIGHT = {"dockstream2": 600}
+DEFAULT_EMPTY_WEIGHT = {"dockstream": 600, "dockstream2": 600}
 MAX_EMPTY_WEIGHT = 1500
 
 
@@ -38,7 +38,9 @@ def low_water_offset(cfg: dict) -> float:
     The Dockstream 2 gets lowWater 1100 from the Petlibro cloud, which fits weight
     including the container. PLWF105 gets 500, less than its empty container weighs,
     so it can only mean water."""
-    return 0 if cfg.get("wire_model") == "PLWF105" else empty_weight(cfg)
+    if cfg.get("device_type") == "dockstream" or cfg.get("wire_model") == "PLWF105":
+        return 0
+    return empty_weight(cfg)
 
 
 def low_water_ml(state: dict, cfg: dict) -> float:

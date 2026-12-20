@@ -1,12 +1,13 @@
-"""Dockstream 2 Smart Fountain and Dockstream 2 Smart Cordless Fountain."""
+"""Dockstream Smart Fountain (2.5 L), Dockstream 2 Smart Fountain and Dockstream 2 Smart Cordless Fountain."""
 
 import time as _time
 
 import water_level
 
-DEVICE_TYPES = ["dockstream2", "dockstream2_cordless"]
+DEVICE_TYPES = ["dockstream", "dockstream2", "dockstream2_cordless"]
 
 MQTT_MODELS = {
+    "dockstream":           "PLWF105",
     "dockstream2":          "PLWF106",
     "dockstream2_cordless": "PLWF116",
 }

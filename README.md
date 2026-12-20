@@ -13,7 +13,7 @@ Keep your Petlibro fountains and feeders running entirely on your local network.
 
 > **Before you start:** your device first has to be connected to your Wi-Fi with the official Petlibro app (that one-time setup needs the app and a Petlibro account). Once it's on your Wi-Fi, it can run 100% locally, with no cloud and no internet access at all.
 
-> **Is your device on newer firmware than the ones I've tested?** I've seen One RFID feeders on firmware 3.0.77, 3.0.72 (hardware 5.0.0) and 2.0.47 (hardware 4.0.0), and Dockstream 2 fountains on 0.0.34 (hardware 1.0.0). The versions I know for other models are in the [device notes](docs/devices.md#firmware-versions-i-have-seen). If yours shows something different (it's at the top of the device's modal), please [open an issue](https://github.com/smcneece/petlibro-local/issues) and tell me the version. If you're comfortable testing it, also tell me whether the device still reboots when Mosquitto restarts (see [Restarting Mosquitto Reboots Your Devices](#restarting-mosquitto-reboots-your-devices)). Newer firmware may behave differently, and it helps me work out what to build next.
+> **Is your device on newer firmware than the ones I've tested?** I've seen One RFID feeders on firmware 3.0.77 and 3.0.72 (both hardware 5.0.0) and 2.0.47 (hardware 4.0.0), and Dockstream 2 fountains on 0.0.34 (hardware 1.0.0). The versions I know for other models are in the [device notes](docs/devices.md#firmware-versions-i-have-seen). If yours shows something different (it's at the top of the device's modal), please [open an issue](https://github.com/smcneece/petlibro-local/issues) and tell me the version. If you're comfortable testing it, also tell me whether the device still reboots when Mosquitto restarts (see [Restarting Mosquitto Reboots Your Devices](#restarting-mosquitto-reboots-your-devices)). Newer firmware may behave differently, and it helps me work out what to build next.
 
 > ⚠️ **Installation type**: Petlibro Local is a Home Assistant App requiring a Supervisor-managed installation (HA OS or HA Supervised). Home Assistant Core and Home Assistant Container are not supported.
 
@@ -54,6 +54,7 @@ If you are not comfortable with these terms, do not use this software!
 | Granary Smart Camera Feeder (single and dual bowl) | AF03 | PLAF203 | Beta: feeding, schedules and settings like the Granary; no camera video |
 | Polar Wet Food Feeder | AF05 (from one owner's serial) | PLAF109 | Early beta, see the [device notes](docs/devices.md#polar-wet-food-feeder-early-beta) |
 | Air Smart Feeder | AF04 | PLAF108 | Beta: feeding, schedules and the light, tested on one real feeder; no volume or button lock, see the [device notes](docs/devices.md#air-smart-feeder-plaf108-beta) |
+| Luma Smart Litter Box | LB | PLLB001 | ⚠️ **EARLY BETA**, status only (no controls, no camera), not yet tested on a real Luma. Needs router rules, see [Luma](docs/luma.md) |
 
 Notes on each model (the Granary's missing lid and RFID, the WF01 labeling, serial color codes, and the model numbers) are in [Supported device notes](docs/devices.md), along with the firmware versions I have seen. If you want to talk to a device without Home Assistant, the topics and messages are listed in [MQTT protocol notes](docs/mqtt-protocol.md).
 
@@ -101,6 +102,7 @@ The full list, with details, is in [Features](docs/features.md). In short:
 - **Feeding schedules:** edit meals in the app, pause every schedule at once, or skip a plan's next feeding
 - **Feed amounts:** show portions as cups, ounces, grams or milliliters, with an optional calibration for your food
 - **Sound and LED (One RFID):** Device Sound hours, LED display hours, scrolling text, your own icons, built-in and custom LED animations with an animation editor, and custom feed sounds
+- **Litter box (early beta):** the Luma's status, visits and alerts, with no controls
 - **Pets:** profiles, RFID eating tracking, activity timeline, and a "hasn't eaten" alert
 - **Notifications:** in-app bell, Home Assistant notifications, email, and mobile push through the Home Assistant Companion app
 - **Clock care:** feeders have no clock that survives a reboot, so Petlibro Local notices a wrong clock and corrects it without skipping or repeating a feeding
@@ -296,6 +298,10 @@ Device data structures, API field names, and device class patterns were informed
 Thanks to [@MechanicalCoderX](https://github.com/MechanicalCoderX) for responsibly reporting a security issue (fixed in v2026.09.5), for packet-level findings on how some older feeder firmware connects, and for bug reports that led to several fixes.
 
 Thanks also to [@Tp-danny](https://github.com/Tp-danny) for the Granary Smart Feeder capture and for testing feed amount calibration with a real scale, and to [@avgizmo](https://github.com/avgizmo), [@jemp](https://github.com/jemp) and [@JamieSBenson](https://github.com/JamieSBenson) for the logs and reports that helped track down the delayed-feeding problem.
+
+Thanks to [@mkshb](https://github.com/mkshb) for working out how the Luma Smart Litter Box talks and sharing notes and captures; the Luma support here is built on them. If you have a Luma, also look at their Home Assistant integration, [petlibro-mqtt](https://github.com/mkshb/petlibro-mqtt). Thanks too to [@CalvinChhour](https://github.com/CalvinChhour) and to a contributor who prefers to stay anonymous for the first Luma findings.
+
+Thanks to [@gabesipes](https://github.com/gabesipes) for the schedule switches in Home Assistant, larger meals on the One RFID, pet photos in Home Assistant and layout fixes, to [@maslygan](https://github.com/maslygan) for daylight saving handling, collar pairing without the Petlibro app and the clock threshold, and to [@Molier](https://github.com/Molier) for the Dockstream 2 flow mode and drink fixes.
 
 Thanks to Reddit user u/ski_infection for a detailed analysis of how the One RFID feeder reboots and keeps its clock, and for notes on its LED display protocol and time-sync messages, which shaped the clock handling and the LED animations.
 

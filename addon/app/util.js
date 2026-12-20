@@ -15,11 +15,18 @@ function _debounce(fn, ms) {
 // ── i18n ──────────────────────────────────────────────────────────────────
 let _t = {};
 
+// English underneath, so a translation that lacks newer keys shows English text
+// for them instead of the raw key.
 async function loadLocale(lang) {
-  try {
-    const r = await fetch(`${BASE}/locales/${lang}.json`);
-    if (r.ok) _t = await r.json();
-  } catch {}
+  const fetchJson = async code => {
+    try {
+      const r = await fetch(`${BASE}/locales/${code}.json`);
+      return r.ok ? await r.json() : {};
+    } catch { return {}; }
+  };
+  const en = await fetchJson("en");
+  const own = lang === "en" ? {} : await fetchJson(lang);
+  if (Object.keys(en).length || Object.keys(own).length) _t = {...en, ...own};
 }
 
 function t(key, vars = {}) {
@@ -120,12 +127,14 @@ let _lastPetRenderKey = "";
 let _deviceSort = localStorage.getItem("pl_device_sort") || "name";
 
 const DEVICE_ICONS = {
+  dockstream: "💧",
   dockstream2: "💧",
   dockstream2_cordless: "💧",
   dockstream_rfid: "💧",
   one_rfid: "🐾",
   granary: "🥣",
   polar: "🍲",
+  luma: "🐈",
 };
 
 const DEVICE_REQUIRES_PET = {

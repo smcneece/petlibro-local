@@ -13,6 +13,7 @@ import logging
 import math
 import time
 
+import luma
 import polar_control
 import water_level
 
@@ -23,15 +24,17 @@ _STATE_PREFIX     = "petlibro_local"
 _MANUFACTURER     = "PetLibro"
 
 _MODEL_NAMES = {
+    "dockstream":           "Dockstream Smart Fountain",
     "dockstream2":          "Dockstream 2 Smart Fountain",
     "dockstream2_cordless": "Dockstream 2 Cordless Fountain",
     "dockstream_rfid":      "Dockstream RFID Smart Fountain",
     "one_rfid":             "One RFID Smart Feeder",
     "granary":              "Granary Smart Feeder",
     "polar":                "Polar Wet Food Feeder",
+    "luma":                 "Luma Smart Litter Box",
 }
 
-_FOUNTAIN_TYPES = {"dockstream2", "dockstream2_cordless", "dockstream_rfid"}
+_FOUNTAIN_TYPES = {"dockstream", "dockstream2", "dockstream2_cordless", "dockstream_rfid"}
 
 # Built-in icon names — keep in sync with display_matrix.ICON_FRAMES keys.
 # "None" (id 0) means revert to text mode. -1 = custom frame (salute etc.)
@@ -230,7 +233,7 @@ def feed_portions(cfg: dict) -> int:
 # 'offline' is not exposed: every entity shares the device availability topic,
 # so it would read 'unavailable' exactly when it should be on. HA already shows
 # offline as the whole device going unavailable.
-_ALERT_SENSOR_TYPES = ("one_rfid", "granary")
+_ALERT_SENSOR_TYPES = ("one_rfid", "granary", "luma")
 _ALERT_SENSOR_META = {
     "food_low":        ("Low Food",             "mdi:food-off-outline"),
     "food_refill_due": ("Food Refill Due",      "mdi:silo-outline"),
@@ -240,6 +243,11 @@ _ALERT_SENSOR_META = {
     "battery_low":     ("Backup Battery Low",   "mdi:battery-alert"),
     "power_battery":   ("On Battery Power",     "mdi:power-plug-off"),
     "door_jam":        ("Food Door Jammed",     "mdi:door-closed-lock"),
+    "waste_full":      ("Waste Bin Full",       "mdi:delete-alert"),
+    "waste_missing":   ("Waste Bin Missing",    "mdi:delete-off"),
+    "litter_low":      ("Low Litter",           "mdi:grain"),
+    "litter_fault":    ("Fault",                "mdi:alert-circle-outline"),
+    "filter_due":      ("Filter Due",           "mdi:air-filter"),
 }
 
 
@@ -800,7 +808,34 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
                 "icon":          "mdi:volume-high",
             })))
 
-    if device_type in ("one_rfid", "granary"):
+    # ── Luma Smart Litter Box (early beta, status only, see luma.py) ─────────
+    elif device_type == "luma":
+        for key, name, extra in (
+            ("activity", "Activity", {"device_class": "enum", "options": list(luma.ACTIVITIES), "icon": "mdi:state-machine"}),
+            ("last_visit", "Last Visit", {"device_class": "timestamp", "icon": "mdi:cat",
+                                          "json_attributes_topic": state_topic(serial, "last_visit_attrs")}),
+            ("last_visit_duration", "Last Visit Duration", {"device_class": "duration", "unit_of_measurement": "s"}),
+            ("last_visit_weight", "Last Visit Weight", {"device_class": "weight", "unit_of_measurement": "kg",
+                                                        "state_class": "measurement", "suggested_display_precision": 2}),
+            ("visits_today", "Visits Today", {"state_class": "total_increasing", "icon": "mdi:counter"}),
+            ("last_clean", "Last Cleaning", {"device_class": "timestamp", "icon": "mdi:broom"}),
+            ("filter_days", "Filter Days Remaining", {"device_class": "duration", "unit_of_measurement": "d",
+                                                      "entity_category": "diagnostic"}),
+        ):
+            entities.append(("sensor", key, _e(serial, key, b, {
+                "name": name, "state_topic": state_topic(serial, key), **extra})))
+        for key, name, extra in (
+            ("cat_inside", "Cat Inside", {"device_class": "occupancy", "icon": "mdi:cat"}),
+            ("cat_nearby", "Cat Nearby", {"device_class": "motion"}),
+            ("door", "Door", {"device_class": "door"}),
+            ("auto_clean_waiting", "Auto Clean Waiting", {"icon": "mdi:timer-sand"}),
+            ("cleaning_interrupted", "Cleaning Interrupted", {"device_class": "problem"}),
+        ):
+            entities.append(("binary_sensor", key, _e(serial, key, b, {
+                "name": name, "state_topic": state_topic(serial, key),
+                "payload_on": "ON", "payload_off": "OFF", **extra})))
+
+    if device_type in _ALERT_SENSOR_TYPES:
         # Each alert condition as its own problem binary_sensor (PR #21). States
         # come from publish_alert_states.
         for akey in alert_sensor_keys(serial, cfg):
@@ -813,6 +848,7 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
                 "payload_off":  "OFF",
                 "icon":         icon,
             })))
+    if device_type in ("one_rfid", "granary"):
         # issue #24: how the last dispense went, from the feeder's own GRAIN_END
         entities.append(("sensor", "last_feed_result", _e(serial, "last_feed_result", b, {
             "name":                  "Last Feed Result",
@@ -925,15 +961,81 @@ def pet_sensor_keys(pet: dict, devices: dict) -> list[str]:
     return [k for k, (g, _) in _PET_SENSORS.items() if g in groups]
 
 
-def pet_entity_configs(pet: dict, devices: dict) -> list[tuple[str, dict]]:
-    pet_id = pet["id"]
-    name = pet.get("name") or "Pet"
-    device = {
-        "identifiers":  [f"petlibro_local_{_pet_node(pet_id)}"],
-        "name":         name,
+def _pet_device(pet: dict) -> dict:
+    return {
+        "identifiers":  [f"petlibro_local_{_pet_node(pet['id'])}"],
+        "name":         pet.get("name") or "Pet",
         "manufacturer": "Petlibro Local",
         "model":        "Pet",
     }
+
+
+# The pet's photo, as an MQTT image entity. HA serves it to dashboards through its
+# own authenticated image proxy, so a card can show it without reaching the add-on.
+_PHOTO_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+
+
+def pet_photo_file(pet_id: str):
+    """(path, content type) of a pet's uploaded photo, or None."""
+    import os
+    for ext, ctype in _PHOTO_TYPES.items():
+        path = f"/data/images/pet_{pet_id}.{ext}"
+        if os.path.exists(path):
+            return path, ctype
+    return None
+
+
+def pet_photo_topic(pet_id: str) -> str:
+    return f"{_STATE_PREFIX}/{_pet_node(pet_id)}/photo/image"
+
+
+def _pet_photo_disc_topic(pet_id: str) -> str:
+    return f"{_DISCOVERY_PREFIX}/image/petlibro_{_pet_node(pet_id)}_photo/config"
+
+
+def pet_photo_config(pet: dict, content_type: str) -> dict:
+    pet_id = pet["id"]
+    return {
+        "has_entity_name":   True,
+        "device":            _pet_device(pet),
+        "name":              "Photo",
+        "unique_id":         f"petlibro_{_pet_node(pet_id)}_photo",
+        "default_entity_id": f"image.petlibro_{_pet_slug(pet.get('name') or 'Pet', pet_id)}_photo",
+        "image_topic":       pet_photo_topic(pet_id),
+        "content_type":      content_type,
+    }
+
+
+async def publish_pet_photo(client, pet: dict, published: dict):
+    """Publish the photo entity and image bytes when the photo is new or changed,
+    or remove the entity when the pet has no photo."""
+    import os
+    pet_id = pet["id"]
+    disc = _pet_photo_disc_topic(pet_id)
+    found = pet_photo_file(pet_id)
+    if not found:
+        if published.get(disc) != "":
+            await client.publish(disc, "", retain=True)
+            await client.publish(pet_photo_topic(pet_id), b"", retain=True)
+            published[disc] = ""
+        return
+    path, ctype = found
+    payload = json.dumps(pet_photo_config(pet, ctype))
+    if published.get(disc) != payload:
+        await client.publish(disc, payload, retain=True)
+        published[disc] = payload
+    st = os.stat(path)
+    stamp = f"{path}:{st.st_mtime_ns}:{st.st_size}"
+    if published.get(pet_photo_topic(pet_id)) != stamp:
+        with open(path, "rb") as f:
+            await client.publish(pet_photo_topic(pet_id), f.read(), retain=True)
+        published[pet_photo_topic(pet_id)] = stamp
+
+
+def pet_entity_configs(pet: dict, devices: dict) -> list[tuple[str, dict]]:
+    pet_id = pet["id"]
+    name = pet.get("name") or "Pet"
+    device = _pet_device(pet)
     out = []
     for key in pet_sensor_keys(pet, devices):
         fields = _PET_SENSORS[key][1]
@@ -999,6 +1101,7 @@ async def publish_pet(client, pet: dict, devices: dict, summary: dict, published
         if published.get(topic) != value:
             await client.publish(topic, value, retain=True)
             published[topic] = value
+    await publish_pet_photo(client, pet, published)
 
 
 async def retract_pet(client, pet_id: str, published: dict):
@@ -1006,6 +1109,8 @@ async def retract_pet(client, pet_id: str, published: dict):
     for key in _PET_SENSORS:
         await client.publish(f"{_DISCOVERY_PREFIX}/sensor/petlibro_{_pet_node(pet_id)}_{key}/config", "", retain=True)
         await client.publish(pet_state_topic(pet_id, key), "", retain=True)
+    await client.publish(_pet_photo_disc_topic(pet_id), "", retain=True)
+    await client.publish(pet_photo_topic(pet_id), b"", retain=True)
     for topic in [t for t in published if f"/{_pet_node(pet_id)}" in t or f"_{_pet_node(pet_id)}_" in t]:
         published.pop(topic, None)
 
@@ -1441,6 +1546,38 @@ async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list
         if anim_name not in animation_option_names():
             anim_name = NO_ANIMATION_LABEL
         await client.publish(state_topic(serial, "display_animation"), anim_name, retain=True)
+
+    elif device_type == "luma":
+        doing = luma.activity(state)
+        if doing:
+            await client.publish(state_topic(serial, "activity"), doing, retain=True)
+        for key, value in (
+            ("cat_inside", state.get("weightPottyPetState")),
+            ("cat_nearby", state.get("petCloseState")),
+            ("door", state["doorState"] == "OPEN" if isinstance(state.get("doorState"), str) else None),
+            ("auto_clean_waiting", state.get("devicePausedWorking")),
+            ("cleaning_interrupted", state.get("cleaningInterrupted")),
+        ):
+            if isinstance(value, bool):
+                await client.publish(state_topic(serial, key), "ON" if value else "OFF", retain=True)
+        def _iso(ms):
+            return datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc).isoformat()
+        visit = state.get("luma_last_visit")
+        if isinstance(visit, dict):
+            await client.publish(state_topic(serial, "last_visit"), _iso(visit["ts"]), retain=True)
+            await client.publish(state_topic(serial, "last_visit_duration"), str(visit["duration_secs"]), retain=True)
+            await client.publish(state_topic(serial, "last_visit_attrs"), json.dumps({"findings": visit.get("findings") or []}), retain=True)
+            # "None" makes Home Assistant show unknown instead of the previous cat's weight
+            grams = visit.get("weight_grams")
+            await client.publish(state_topic(serial, "last_visit_weight"),
+                                 str(round(grams / 1000, 3)) if grams else "None", retain=True)
+        import storage as _storage
+        await client.publish(state_topic(serial, "visits_today"), str(_storage.litter_visits_today(serial)), retain=True)
+        if state.get("luma_last_clean"):
+            await client.publish(state_topic(serial, "last_clean"), _iso(state["luma_last_clean"]), retain=True)
+        if state.get("filterNextReplacementTimestamp"):
+            await client.publish(state_topic(serial, "filter_days"),
+                                 str(_days_remaining_ms(state["filterNextReplacementTimestamp"])), retain=True)
 
     # Polar Wet Food Feeder (early beta, see polar_control.py)
     elif device_type == "polar":

@@ -112,7 +112,7 @@ def _connect_size(data: bytes) -> int | None:
 CONNACK_ACCEPTED = bytes([0x20, 0x02, 0x00, 0x00])
 
 # Client ID prefixes that identify Petlibro devices
-PETLIBRO_PREFIXES = ("WF", "AF", "LS", "PL")
+PETLIBRO_PREFIXES = ("WF", "AF", "LS", "PL", "LB")   # LB: Luma litter box
 
 
 def _is_petlibro(client_id: str) -> bool:

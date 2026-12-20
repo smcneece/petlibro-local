@@ -45,13 +45,13 @@ function openDeviceModal(device) {
   }
 
   // Device clock vs real time, from heartbeats. Positive = device is slow.
-  // The add-on pushes a correction itself past ~30s, so this normally reads
-  // "in sync"; a lingering large value means the device ignored the push.
+  // Uses the same Clock Correction Threshold as the correction itself, so this
+  // normally reads "in sync".
   const clockEl = document.getElementById("detail-clock");
   const off = device.clock_offset_secs;
   if (device.online && off != null) {
     const mag = Math.abs(off) >= 120 ? `${Math.round(Math.abs(off) / 60)}m` : `${Math.abs(off)}s`;
-    clockEl.textContent = Math.abs(off) <= 30 ? `🕒 ${t("clock.synced")}`
+    clockEl.textContent = Math.abs(off) <= (_settings.clock_correction_threshold_secs ?? 30) ? `🕒 ${t("clock.synced")}`
       : off > 0 ? `🕒 ${t("clock.slow", { n: mag })}` : `🕒 ${t("clock.fast", { n: mag })}`;
     clockEl.style.display = "";
   } else {
@@ -66,7 +66,7 @@ function openDeviceModal(device) {
     if (b.dataset.dtab === "schedule") b.style.display = isFeeder ? "" : "none";
     if (b.dataset.dtab === "led") b.style.display = device.device_type === "one_rfid" ? "" : "none";
     if (b.dataset.dtab === "controls") b.style.display = isFountain ? "" : "none";
-    if (b.dataset.dtab === "maintenance") b.style.display = device.device_type === "polar" ? "none" : "";
+    if (b.dataset.dtab === "maintenance") b.style.display = device.device_type === "polar" || device.device_type === "luma" ? "none" : "";
   });
 
   renderDeviceTab("overview");
@@ -85,7 +85,7 @@ function renderDeviceTab(tabName) {
   else if (tabName === "maintenance") content.innerHTML = buildMaintenanceTab(_currentDevice);
   else if (tabName === "log") {
     content.innerHTML = `<p style="color:var(--pl-subtext);padding:16px 0;text-align:center">Loading...</p>`;
-    if (_currentDevice.device_type === "one_rfid" || _currentDevice.device_type === "granary" || _currentDevice.device_type === "polar") {
+    if (_currentDevice.device_type === "one_rfid" || _currentDevice.device_type === "granary" || _currentDevice.device_type === "polar" || _currentDevice.device_type === "luma") {
       api("GET", `/api/devices/${_currentDevice.serial}/feeder-log`)
         .then(log => { content.innerHTML = buildFeederLogTab(_currentDevice, log); })
         .catch(() => { content.innerHTML = `<p style="color:var(--pl-danger);padding:16px 0">${t("device_modal.load_failed_log")}</p>`; });
@@ -118,6 +118,7 @@ function renderDeviceTab(tabName) {
 // ── Overview tab ──────────────────────────────────────────────────────────
 function buildOverviewTab(device) {
   if (device.device_type === "polar") return buildPolarOverview(device);
+  if (device.device_type === "luma") return buildLumaOverview(device);
   const filterDays = filterDaysRemaining(device);
   const filterClass = filterDays != null && filterDays <= 3 ? "danger" : "accent";
   const cleanDays = cleaningDaysRemaining(device);
@@ -436,7 +437,162 @@ function buildLedTab(device) {
     </div>`;
 }
 
+// ── Collar pairing (One RFID, maintenance tab) ───────────────────────────
+// The server pairs in the background; this section polls its status, so it
+// survives tab switches and a reopened modal.
+function _collarStatus(device) {
+  const tag = device.last_paired_rfid_tag;
+  if (!tag) return t("collar.unknown");
+  const pet = _pets.find(p => String(p.rfid_tag ?? "") === String(tag));
+  return t("collar.last_paired", {tag: escHtml(tag)}) + (pet ? ` · ${escHtml(pet.name || "")}` : "");
+}
+
+function _collarSection(device) {
+  const preselect = device.pets?.[0]?.id;
+  const options = [`<option value="">${t("collar.no_pet")}</option>`].concat(_pets.map(p =>
+    `<option value="${escHtml(p.id)}" ${p.id === preselect ? "selected" : ""}>${escHtml(p.name || p.id)}</option>`));
+  return `
+  <div id="collar-section" style="margin-bottom:18px">
+    <div class="tab-section-heading">${t("collar.heading")}</div>
+    <p class="form-hint" data-collar="status">${_collarStatus(device)}</p>
+    <div class="form-row">
+      <label class="form-label">${t("collar.pet")}</label>
+      <select class="form-select" data-collar="pet">${options.join("")}</select>
+    </div>
+    <p class="form-hint">${t("collar.replaces")}</p>
+    <button class="btn-secondary" data-collar="pair" style="width:100%">${t("collar.pair")}</button>
+    <p class="form-hint" data-collar="msg" style="margin-top:10px"></p>
+    <button class="btn-secondary" data-collar="cancel" style="display:none">${t("collar.cancel")}</button>
+  </div>`;
+}
+
+// serial -> attempt this browser started but has not shown the result of yet,
+// so a pairing that ends while the modal is closed is still reported.
+const _collarUnseenAttempt = {};
+
+const _COLLAR_DONE_KEYS = {
+  pet_removed: "collar.done_pet_removed",
+  tag_taken: "collar.done_tag_taken",
+  save_failed: "collar.done_save_failed",
+};
+
+const _collarRunning = state => state === "waiting" || state === "pairing";
+
+function _wireCollarPairing(d) {
+  const sec = document.getElementById("collar-section");
+  if (!sec) return;
+  const [status, petSelect, pairButton, message, cancelButton] =
+    ["status", "pet", "pair", "msg", "cancel"].map(name => sec.querySelector(`[data-collar="${name}"]`));
+  const base = `/api/devices/${d.serial}/rfid`;
+  const httpStatus = e => parseInt(String(e.message), 10);        // api() errors start with it
+  const errText = e => String(e.message || e).replace(/^\d+\s*/, "");
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  let attempt = null;     // the pairing this section is showing
+  let polling = false;
+
+  const show = (text, color = "") => {
+    message.textContent = text || "";
+    message.style.color = color;
+  };
+  // idle | submitting | waiting | pairing
+  const setControls = phase => {
+    const active = _collarRunning(phase);
+    pairButton.disabled = petSelect.disabled = active || phase === "submitting";
+    cancelButton.style.display = active ? "" : "none";
+    cancelButton.disabled = phase !== "waiting";
+  };
+  const finish = () => {
+    attempt = null;
+    delete _collarUnseenAttempt[d.serial];
+  };
+  const render = s => {
+    if (s.pet_id !== undefined) petSelect.value = s.pet_id || "";
+    if (_collarRunning(s.state)) {
+      setControls(s.state);
+      show(t(s.state === "waiting" ? "collar.hold" : "collar.pairing"));
+      return;
+    }
+    finish();
+    setControls("idle");
+    if (s.state === "done") {
+      _patchDevice(d.serial, {last_paired_rfid_tag: s.tag});
+      const pet = s.pet_linked && _pets.find(p => p.id === s.pet_id);
+      if (pet) pet.rfid_tag = s.tag;
+      status.innerHTML = _collarStatus({...d, last_paired_rfid_tag: s.tag});
+      show(t(_COLLAR_DONE_KEYS[s.pet_note] || "collar.done", {tag: s.tag}),
+           s.pet_note ? "var(--pl-danger)" : "var(--pl-accent)");
+    } else {
+      show(s.message || "", s.state === "cancelled" ? "" : "var(--pl-danger)");
+    }
+  };
+  const follow = s => {
+    attempt = s.attempt;
+    render(s);
+    poll();
+  };
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      while (sec.isConnected && attempt) {
+        await sleep(1500);
+        if (!sec.isConnected || !attempt) return;
+        let s;
+        try { s = await api("GET", `${base}/pair`); } catch { continue; }
+        if (!sec.isConnected || !attempt) return;
+        if (s.attempt === attempt) { render(s); continue; }
+        // Ours is gone (app restarted) or another browser started a new one.
+        finish();
+        setControls("idle");
+        if (_collarRunning(s.state)) { attempt = s.attempt; render(s); }
+        else show(s.state === "none" ? t("collar.lost") : "");
+      }
+    } finally {
+      polling = false;
+    }
+  };
+
+  // Pick up a pairing that is still running, or show how ours ended meanwhile.
+  api("GET", `${base}/pair`).then(s => {
+    if (!sec.isConnected || attempt) return;
+    const unseen = _collarUnseenAttempt[d.serial];
+    if (_collarRunning(s.state)) return follow(s);
+    if (s.attempt && s.attempt === unseen) return render(s);
+    if (unseen && s.state === "none") show(t("collar.lost"));
+    delete _collarUnseenAttempt[d.serial];
+  }).catch(() => {});
+
+  pairButton.onclick = async () => {
+    setControls("submitting");
+    show(t("collar.hold"));
+    try {
+      const s = await api("POST", `${base}/pair`, {pet_id: petSelect.value || null});
+      _collarUnseenAttempt[d.serial] = s.attempt;
+      if (sec.isConnected) follow(s);
+    } catch (e) {
+      if (!sec.isConnected) return;
+      setControls("idle");
+      show(errText(e), "var(--pl-danger)");
+    }
+  };
+
+  cancelButton.onclick = async () => {
+    const a = attempt;
+    if (!a) return;
+    cancelButton.disabled = true;
+    try {
+      await api("POST", `${base}/cancel`, {attempt: a});   // the result arrives by polling
+    } catch (e) {
+      if (!sec.isConnected || attempt !== a) return;
+      const code = httpStatus(e);
+      if (code === 409) show(t("collar.too_late"));
+      else if (code !== 404) { show(errText(e), "var(--pl-danger)"); cancelButton.disabled = false; }
+    }
+  };
+}
+
 // ── Maintenance tab ───────────────────────────────────────────────────────
+
 function buildMaintenanceTab(device) {
   if (device.device_type === "one_rfid" || device.device_type === "granary") {
     const foodDays = foodRefillDaysRemaining(device);
@@ -448,7 +604,7 @@ function buildMaintenanceTab(device) {
     const dCol  = maintDueSoon("desiccant_due", dDays, device.desiccant_life_days ?? 14) ? "var(--pl-danger)" : "var(--pl-accent)";
     const bCol  = maintDueSoon("bowl_due", bowlDays, device.bowl_cleaning_interval_days ?? 7) ? "var(--pl-danger)" : "var(--pl-accent)";
     const hCol  = maintDueSoon("housing_due", housDays, device.housing_cleaning_interval_days ?? 30) ? "var(--pl-danger)" : "var(--pl-accent)";
-    return `
+    return `${device.device_type === "one_rfid" ? _collarSection(device) : ""}
     <div class="tab-section-heading">${t("maint.food_tank")}</div>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
       <span style="font-size:13px;color:var(--pl-subtext);white-space:nowrap">${t("maint.next_refill_in")}</span>
@@ -563,7 +719,7 @@ function buildMaintenanceTab(device) {
     <label class="form-label">${t("maint.low_water_threshold", {unit: escHtml(lowWaterUnit)})}</label>
     <input class="form-input" id="maint-low-water" type="number" min="0" value="${lowWaterDisplay}">
   </div>
-${device.device_type === "dockstream2" ? `
+${["dockstream", "dockstream2"].includes(device.device_type) ? `
   <div class="tab-section-heading">${t("maint.empty_weight")}</div>
   <label class="form-label">${t("maint.empty_weight_label")}</label>
   <div style="display:flex;gap:8px;margin-bottom:8px">
@@ -676,6 +832,8 @@ function buildFeederLogTab(device, entries) {
       line = `<span style="color:var(--pl-subtext)">${escHtml(fmtTime(e.ts))}</span> ${t("log.pet_ate", {name: who, duration: escHtml(fmtDuration(e.duration_secs))})}`;
     } else if (e.type === "polar_feed") {
       line = polarLogLine(e);
+    } else if (e.type === "litter_visit" || e.type === "litter_clean") {
+      line = lumaLogLine(e, petName);
     } else if (e.type === "door_open") {
       line = `<span style="color:var(--pl-subtext)">${escHtml(fmtTime(e.ts))}</span> ${t("log.door_open", {duration: escHtml(fmtDuration(e.duration_secs))})}`;
     } else {
@@ -1210,6 +1368,13 @@ function buildNotificationsTab(device) {
     { key: "missed_feed",     label: t("notif.missed_feed") },
     { key: "food_dispensed",  label: t("notif.food_dispensed"), defaultOn: false },
     { key: "offline",         label: t("notif.offline") },
+  ] : device.device_type === "luma" ? [
+    { key: "waste_full",    label: t("alert.waste_full") },
+    { key: "waste_missing", label: t("alert.waste_missing") },
+    { key: "litter_low",    label: t("alert.litter_low") },
+    { key: "litter_fault",  label: t("alert.litter_fault") },
+    { key: "filter_due",    label: t("notif.filter_due") },
+    { key: "offline",       label: t("notif.offline") },
   ] : device.device_type === "polar" ? [
     { key: "offline",      label: t("notif.offline") },
   ] : [
@@ -1388,6 +1553,7 @@ function wireDeviceTabHandlers(tabName) {
   }
   else if (tabName === "overview") {
     if (d.device_type === "polar") { wirePolarOverview(d); return; }
+    if (d.device_type === "luma") return;   // status only
     // Feeder controls
     const feedNow = document.getElementById("btn-feed-now");
     const openLid = document.getElementById("btn-open-lid");
@@ -1567,6 +1733,7 @@ function wireDeviceTabHandlers(tabName) {
     }
   }
   else if (tabName === "maintenance") {
+    if (d.device_type === "one_rfid") _wireCollarPairing(d);
     // Helper: back-calculate a last_ts from (days remaining, interval)
     function _lastTsFromDays(daysRemaining, intervalDays) {
       const elapsed = Math.max(0, intervalDays - daysRemaining);

@@ -101,6 +101,8 @@ function deviceAlerts(device) {
     if (notif.housing_due !== false && maintDueSoon("housing_due", housingDaysRemaining(device), device.housing_cleaning_interval_days ?? 30)) alerts.push("housing_due");
   } else if (device.device_type === "polar") {
     // nothing besides the offline check below
+  } else if (device.device_type === "luma") {
+    alerts.push(...lumaAlerts(device, notif));
   } else {
     if (notif.water_low !== false) {
       // water_ml and low_water_ml come from the server (water_level.py)

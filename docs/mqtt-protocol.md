@@ -23,6 +23,7 @@ Everything is under `dl/<model>/<serial>/device/`, where `<model>` is the MQTT m
 | One RFID feeder | AF06 | PLAF301 |
 | Granary Smart Feeder | AF01 | PLAF103 |
 | Polar Wet Food Feeder | AF05 | PLAF109 |
+| Luma Smart Litter Box | LB | PLLB001 (see [mkshb's protocol notes](https://github.com/mkshb/petlibro-mqtt/blob/main/docs/protocol.md)) |
 | Granary Smart Camera Feeder (basic support, no video) | AF03 | PLAF203 |
 | Air Smart Feeder (beta) | AF04 | PLAF108 |
 
@@ -88,6 +89,17 @@ Commands, all sent on `service/sub`:
 | `ATTR_SET_SERVICE` | `screenDisplaySwitch`, `screenDisplayAgingType`, `screenDisplayStart/EndTime` and `Utc` twins, `screenDisplayInterval` | LED display on/off and hours (One RFID). A change is sent as the switch off then on. |
 | `DISPLAY_MATRIX_SERVICE` | `screenDisplayMatrix` (frames), `screenDisplayNumber`, `screenDisplayId`, `screenDisplayInterval`, `displayScene` (`USER_CUSTOM` or `PET_NAME`), `subNum`, `subIndex`, `loopDisplay` | Scrolling text or animation on the LED matrix. Frames go in chunks of 20, up to 140 in total. |
 
+**Collar (RFID tag) pairing** (observed, One RFID fw 3.0.72): captured from the vendor app's pairing through a logging relay, then replayed from this app with no cloud. All sent on `service/sub`; the device answers with the same `cmd` and `msgId`.
+
+| `cmd` | Fields | Answer |
+|-------|--------|--------|
+| `DISCOVERY_RFID_SERVICE` | | On `service/post`: `code` 0 and `rfids`, the tag held to the reader. The answer only comes once a collar is there (4 s after the request in the capture), so wait for it. |
+| `ADD_OR_UPDATE_RFID_SERVICE` | `rfids`: list of tags | On `system/post`: `code` 0. A collar paired with the vendor app stopped opening the lid after one command with `[that tag, another tag]`; only the last tag opened it afterwards (fw 3.0.72). So send one tag. |
+| `DISCOVERY_STOP_SERVICE` | | Ends pairing mode. The vendor app sends it straight after `ADD_OR_UPDATE_RFID_SERVICE` with the same `msgId`. No answer to it was observed. |
+| `DEL_RFID_SERVICE` | `rfid`: one tag | On `system/post`: `code` 0. The vendor app sent it for the old tag before pairing a new one. Seen in the capture only, not replayed: pairing a new tag already stopped the old one working. |
+
+No readback of the stored tag was observed, so the app remembers the last tag it paired itself (`last_paired_rfid_tag` on the device). Discovery and pairing each get a new `msgId`; STOP reuses the latest one. A reply is only accepted when its `cmd` and `msgId` match the request.
+
 Events the device sends on `event/post`:
 
 | `cmd` | Fields | Meaning |
@@ -101,7 +113,7 @@ Events the device sends on `event/post`:
 
 `powerType` is 2 on battery and 3 on AC on the One RFID (confirmed by cutting power). The Granary and Polar only ever showed 1, so do not read it the same way there.
 
-Source: `addon/app/devices.py` (search `send_feeding_plans`, `send_display`, `_handle_message`) and `addon/app/display_matrix.py`.
+Source: `addon/app/devices.py` (search `send_feeding_plans`, `send_display`, `rfid_pair`, `_handle_message`) and `addon/app/display_matrix.py`.
 
 ## Fountains (PLWF105, PLWF106, PLWF116, PLWF305)
 
@@ -112,7 +124,7 @@ Commands on `service/sub`, all `ATTR_SET_SERVICE` unless noted:
 | `waterStopSwitch` | Pump. 0 is on and 1 is off (inverted). |
 | `lightSwitch` | Ring light, 1 or 0. |
 | `lightAgingType` (1 static, 2 scheduled), `lightingStartTime`, `lightingEndTime`, `lightingStartTimeUtc`, `lightingEndTimeUtc`, `lightingTimes` | Light schedule. To switch it off you must resend the times with `lightAgingType` 1; the flag alone does nothing (observed). |
-| `useWaterType`, `useWaterDuration`, `useWaterInterval` | A type of 1 uses the intermittent settings, in minutes. |
+| `useWaterType`, `useWaterDuration`, `useWaterInterval` | A type of 1 uses the intermittent settings, in minutes. Send all three together: a Dockstream 2 (PLWF106, firmware 0.0.17) acks `useWaterType` on its own with `code` 0 but keeps its old mode, and keeps its old times while the type in the same message is 0 (observed). `send_command` fills in the missing fields from the last reported state. |
 | `filterLedSwitch`, `filterNextReplacementTimestamp` (ms) | Filter reminder light and due date. |
 | `{"cmd":"WEIGHT_CLR_SERVICE","threshold":550}` | Zero the scale. Replies use `code` values such as 3001, 3003 and 3007; I only have one example of each. |
 
@@ -121,6 +133,8 @@ State the device reports: `currentWeight` (grams on the scale, **including the c
 **RFID fountain, newer firmware** (observed once, firmware 1.0.16): it never answers `ATTR_GET_SERVICE` and sends no `WEIGHT_CHANGE_EVENT`. Instead it sends `{"cmd":"WATER_CAP_EVENT","msgId":"..","content":[{"weightPercent":100,"weight":2384,"ts":...,"rfid":""}, ...]}` on `event/post` about every 15 seconds, with around 15 samples one second apart. `weight` is grams on the scale and `rfid` is empty unless a pet's tag is near the bowl. With the reservoir lifted off the weight reads 0 and `weightPercent` 10. A drink shows as samples carrying a tag, then a lower steady weight. It still accepts `ATTR_SET_SERVICE` (light on and off worked, with `code` 0 and an `ATTR_PUSH_EVENT`).
 
 **Dockstream 2 Cordless** (observed once, firmware 0.3.61, issue #16): it answers `ATTR_GET_SERVICE` without a weight, and sends `WATER_CAP_EVENT` about every 45 seconds with 45 samples like `{"weightPercent":70,"weight":2285,"radarDetected":false,"ts":...}`. There is no `rfid`; `radarDetected` is true while something is in front of the fountain. The radar flickers during a drink, and the weight keeps falling for 20 to 60 seconds after it goes quiet, so the app counts a drink once the radar has been quiet for 45 seconds and the weight has held still for 10. Short radar blips with no weight change happen all day. `weightPercent` stayed at 70 all day. The state message also carries `batteryState` (`CHARGED`/`CHARGING`), `lowWater`, `radarGain`, `radarSensingThreshold` and `sensingWaterDuration`.
+
+**Dockstream 2** (PLWF106, firmware 0.0.17): sends `WATER_CAP_EVENT` about every 15 seconds with 15 samples like `{"weightPercent":100,"weight":3694,"ts":...}`, with no `rfid` and no `radarDetected`. At rest the weight flickers by a gram. With nothing to mark a pet at the bowl, a drink is counted from the weight alone: a move of 3 g or more off the settled weight starts it, and the next 30 s within a gram ends it (`water_cap.py`).
 
 Source: `addon/app/devices.py`, search `_handle_fountain_drink` and `waterStopSwitch`.
 

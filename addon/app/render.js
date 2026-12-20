@@ -38,7 +38,9 @@ function populateSortSelect() {
 
 function renderDevices() {
   const key = JSON.stringify(_devices.map(d => ({
-    s: d.serial, o: d.online, w: d.water_ml, lw: d.low_water_ml, i: d.intake_today_grams,
+    s: d.serial, o: d.online, w: d.water_ml, lw: d.low_water_ml,
+    fl: d.useWaterType,
+    lu: [d.luma_activity, d.luma_low_litter, d.luma_fault, d.luma_visits_today, d.rubbishFullState, d.rubbishInplaceState], i: d.intake_today_grams,
     f: d.filterNextReplacementTimestamp, r: d.rssi,
     sg: d.surplusGrain, eq: d.electricQuantity, pt: d.powerType, bd: d.barnDoorState,
     img: cardImageUrl(d), name: d.name, room: d.room,
@@ -107,7 +109,7 @@ function renderDevices() {
         <div class="card-name">${escHtml(d.name || d.device_type || d.serial)}</div>
         <div class="card-room">${escHtml(d.room || "")}</div>
         <div class="card-stats">
-          ${d.device_type === "polar" ? polarCardStats(d) : isFeeder ? `
+          ${d.device_type === "polar" ? polarCardStats(d) : d.device_type === "luma" ? lumaCardStats(d) : isFeeder ? `
           <div class="card-stat">
             <div class="stat-label">${t("card.food")}</div>
             <div class="stat-value${d.surplusGrain === false ? " danger" : " accent"}">${d.surplusGrain === false ? t("food.low") : d.surplusGrain === true ? t("food.ok") : "—"}</div>
@@ -140,6 +142,10 @@ function renderDevices() {
             <div class="stat-value">${escHtml(fmtDays(filterDays))}</div>
           </div>
           ${cleanStat}
+          ${[0, 1, 2].includes(d.useWaterType) ? `<div class="card-stat stat-secondary">
+            <div class="stat-label">${t("card.flow")}</div>
+            <div class="stat-value">${t(["card.flow_continuous", "card.flow_intermittent", "card.flow_smart"][d.useWaterType])}</div>
+          </div>` : ""}
           `}
         </div>
         ${intakeHtml}

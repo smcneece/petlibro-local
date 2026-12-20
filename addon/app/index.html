@@ -134,6 +134,11 @@
           </select>
           <p class="form-hint" data-i18n="settings.tz_hint">Enter schedule times in local time. Saved schedules follow daylight saving changes in this timezone. Changing the timezone keeps existing UTC times, so displayed local meal times may change; check and correct them before saving.</p>
         </div>
+        <div class="form-row">
+          <label class="form-label" data-i18n="settings.clock_correction_threshold">Clock Correction Threshold (seconds)</label>
+          <input class="form-input" id="s-clock-correction-threshold" type="number" min="5" max="300" step="1" placeholder="30">
+          <p class="form-hint" data-i18n="settings.clock_correction_threshold_hint">How far a device's clock may differ from this server's clock before it is corrected (5 to 300, default 30). Lower values can trigger more corrections, since the measured difference includes network delay.</p>
+        </div>
       </div>
       <div class="settings-section">
         <h2 data-i18n="settings.language">Language</h2>
@@ -485,12 +490,14 @@
           <label class="form-label" data-i18n="add_device.device_type">Device Type</label>
           <select class="form-select" id="a-device-type">
             <option value="" data-i18n="add_device.select_type">Select device type...</option>
+            <option value="dockstream" data-model="WF01">Dockstream Smart Fountain (2.5 L)</option>
             <option value="dockstream2" data-model="WF03">Dockstream 2 Smart Fountain</option>
             <option value="dockstream2_cordless" data-model="WF04">Dockstream 2 Cordless Fountain</option>
             <option value="dockstream_rfid" data-model="WF02">Dockstream RFID Smart Fountain</option>
             <option value="one_rfid" data-model="AF06">One RFID Smart Feeder</option>
             <option value="granary" data-model="AF01">Granary Smart Feeder</option>
             <option value="polar" data-model="AF05">Polar Wet Food Feeder (early beta)</option>
+            <option value="luma" data-model="PLLB001">Luma Smart Litter Box (early beta, status only)</option>
           </select>
         </div>
         <div class="form-row">
@@ -527,12 +534,14 @@
           <label class="form-label" data-i18n="add_device.device_type">Device Type</label>
           <select class="form-select" id="w-device-type">
             <option value="" data-i18n="add_device.select_type">Select device type...</option>
+            <option value="dockstream" data-model="WF01">Dockstream Smart Fountain (2.5 L)</option>
             <option value="dockstream2" data-model="WF03">Dockstream 2 Smart Fountain</option>
             <option value="dockstream2_cordless" data-model="WF04">Dockstream 2 Cordless Fountain</option>
             <option value="dockstream_rfid" data-model="WF02">Dockstream RFID Smart Fountain</option>
             <option value="one_rfid" data-model="AF06">One RFID Smart Feeder</option>
             <option value="granary" data-model="AF01">Granary Smart Feeder</option>
             <option value="polar" data-model="AF05">Polar Wet Food Feeder (early beta)</option>
+            <option value="luma" data-model="PLLB001">Luma Smart Litter Box (early beta, status only)</option>
           </select>
         </div>
         <div class="form-row">
@@ -870,6 +879,7 @@
 <script src="render.js?v={{VERSION}}"></script>
 <script src="modal-device.js?v={{VERSION}}"></script>
 <script src="polar.js?v={{VERSION}}"></script>
+<script src="luma.js?v={{VERSION}}"></script>
 <script src="toggles.js?v={{VERSION}}"></script>
 <script src="modal-edit.js?v={{VERSION}}"></script>
 <script src="modal-add.js?v={{VERSION}}"></script>

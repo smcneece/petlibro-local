@@ -166,10 +166,9 @@ const DEVICE_TYPE_MAP = {
   // appearing as "Dockstream 2" in the PetLibro app; a real MQTT capture
   // (GitHub issue #3) later showed this exact serial actually reports
   // PLWF305 (RFID-capable), correcting the earlier assumption.
-  // WF01: the 2.5L Dockstream, wire model PLWF105 (an owner's capture, 2026-12; the
-  // app learns it from the device's messages). Same commands and state as WF03, so
-  // it's handled as the same dockstream2 device type.
-  "WF01": { device_type: "dockstream2",          model: "WF01" },
+  // WF01: the 2.5 L Dockstream Smart Fountain, wire model PLWF105 (an owner's capture,
+  // 2026-12). Same commands and state as the Dockstream 2.
+  "WF01": { device_type: "dockstream",           model: "WF01" },
   "WF02": { device_type: "dockstream_rfid",      model: "WF02" },
   "WF03": { device_type: "dockstream2",         model: "WF03" },
   "WF04": { device_type: "dockstream2_cordless", model: "WF04" },
@@ -187,8 +186,12 @@ const DEVICE_TYPE_MAP = {
   // AF05: Polar Wet Food Feeder (PLAF109), early beta. One owner's serial is
   // the only evidence for this prefix so far.
   "AF05": { device_type: "polar",                 model: "AF05" },
+  // Luma Smart Litter Box (PLLB001), early beta. Only "LB" is matched: the two digits
+  // after it are not confirmed (the captures have made-up serials).
+  "LB":   { device_type: "luma",                  model: "PLLB001" },
 };
 const DEVICE_MQTT_MODELS = {
+  "dockstream":           "plwf105",
   "dockstream2":          "plwf106",
   "dockstream2_cordless": "plwf116",
   "dockstream_rfid":      "plwf305",
@@ -200,18 +203,19 @@ const DEVICE_MQTT_MODELS = {
 // models (a Granary Smart Camera Feeder, AF03, is handled as a Granary). The device
 // type is the fallback for a serial not listed here.
 const PREFIX_IMAGE_MODELS = {
-  "WF01": "plwf106", "WF02": "plwf305", "WF03": "plwf106", "WF04": "plwf116",
+  "WF01": "plwf105", "WF02": "plwf305", "WF03": "plwf106", "WF04": "plwf116",
   "AF01": "plaf103", "AF03": "plaf203", "AF04": "plaf108", "AF05": "plaf109", "AF06": "plaf301",
 };
 // The model a device reports in its own messages (wire_model) wins when a picture for
 // it is bundled: some models may share a serial prefix (Granary 2 feeders seen with
 // AF03 serials). PLAF105, PLAF205 (Granary 2) and PLAF305 (Granary 2 X) pictures are bundled ahead of support.
-const IMAGE_MODELS = ["plaf103", "plaf105", "plaf108", "plaf109", "plaf203", "plaf205", "plaf301", "plaf305", "plwf106", "plwf116", "plwf305"];
+const IMAGE_MODELS = ["plaf103", "plaf105", "plaf108", "plaf109", "plaf203", "plaf205", "plaf301", "plaf305", "plwf105", "plwf106", "plwf116", "plwf305"];
 // Color choices that differ from the device type's, by picture model.
 const _DUAL_BOWL_VARIANTS = [{ value: "b", label: "Black" }, { value: "w", label: "White" },
                              { value: "bd", label: "Black, dual bowl" }, { value: "wd", label: "White, dual bowl" }];
 const MODEL_VARIANTS = { "plaf203": _DUAL_BOWL_VARIANTS, "plaf205": _DUAL_BOWL_VARIANTS };
 const DEVICE_VARIANTS = {
+  "dockstream":           [{ value: "b", label: "Black" }, { value: "w", label: "White" }],
   "dockstream2":          [{ value: "b", label: "Black" }, { value: "w", label: "White" }],
   "dockstream2_cordless": [{ value: "b", label: "Black" }, { value: "w", label: "White" }],
   // Only white confirmed so far, not certain there is a black variant. Add
@@ -281,7 +285,7 @@ function selectedPetIds(listId) {
 
 function detectVariantFromSerial(serial, deviceType) {
   if (deviceType === "dockstream_rfid") return "w"; // only white confirmed so far
-  const isFountain = deviceType === "dockstream2" || deviceType === "dockstream2_cordless";
+  const isFountain = deviceType === "dockstream" || deviceType === "dockstream2" || deviceType === "dockstream2_cordless";
   if (isFountain && serial && serial.length >= 12) {
     const code = serial.substring(10, 12).toUpperCase();
     if (code === "BA") return "w";

@@ -7,14 +7,17 @@ Device-type-specific logic (alerts, intake tracking) lives in device_types/.
 
 import asyncio
 import collections
+import contextlib
 import json
 import logging
 import logging.handlers
 import os
+import uuid
 
 import aiomqtt
 import device_types as _device_types
 import ha_mqtt
+import luma as _luma
 import polar_control as _polar
 import water_cap as _water_cap
 
@@ -61,10 +64,19 @@ FOUNTAIN_DRINK_DEDUP_SECS = 15  # ignore a second qualifying weight-drop this so
 # one. Now used two ways: one push whenever a device comes back online, and
 # detect-and-correct (see _check_device_clock): every heartbeat carries the
 # device's own clock, so a correction is pushed only when it's actually off
-# by more than CLOCK_OFFSET_THRESHOLD_SECS. No blanket periodic push.
+# by more than the clock correction threshold. No blanket periodic push.
 ENABLE_PROACTIVE_NTP_PUSH = True
 
-CLOCK_OFFSET_THRESHOLD_SECS = 30
+# Seconds a device's clock may be off before it is corrected: the
+# clock_correction_threshold_secs setting, applied at startup and on every save.
+_clock_threshold_secs = 30
+
+
+def set_clock_correction_threshold(secs: int) -> None:
+    global _clock_threshold_secs
+    _clock_threshold_secs = secs
+
+
 CLOCK_CORRECTION_MIN_INTERVAL_SECS = 300   # at most one correction push per device per 5 min
 CLOCK_CORRECTION_MAX_TRIES = 3             # give up after this many pushes that don't fix it
 CLOCK_CORRECTION_BACKOFF_SECS = 3600       # then leave the device alone for an hour
@@ -291,7 +303,7 @@ def _mark_online(serial: str):
                 # skip or repeat a meal. A blind push here could not tell.
                 # The Polar is left out too: its own plans run off its own clock and this
                 # app cannot see them to tell whether a jump would skip one.
-                if device_type not in ("one_rfid", "granary", "polar") and _last_seen[serial] - _last_reconnect_push.get(serial, 0.0) >= RECONNECT_PUSH_COOLDOWN_SECS:
+                if device_type not in ("one_rfid", "granary", "polar", "luma") and _last_seen[serial] - _last_reconnect_push.get(serial, 0.0) >= RECONNECT_PUSH_COOLDOWN_SECS:
                     _last_reconnect_push[serial] = _last_seen[serial]
                     asyncio.ensure_future(_push_ntp_sync(serial, device_type))
 
@@ -317,6 +329,7 @@ def unregister_device(serial: str):
     _polar_rt.pop(serial, None)
     _wire_model.pop(serial, None)
     _wcap.pop(serial, None)
+    _luma_trackers.pop(serial, None)
     if _reconnect_event:
         _reconnect_event.set()
 
@@ -375,6 +388,67 @@ def _learn_wire_model(serial: str, model: str) -> None:
         _LOGGER.exception("Could not save the model for %s...", serial[:6])
 
 
+class _DeviceGuard:
+    """Wraps the MQTT client so a Luma litter box can only be sent the few messages
+    luma.allowed_outgoing lists, whatever part of the app tries. Everything else
+    (other devices, Home Assistant topics, subscribing) passes straight through."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    async def publish(self, topic, payload=None, *args, **kwargs):
+        parts = str(topic).split("/")
+        if len(parts) >= 4 and parts[0] == "dl" and parts[-1] == "sub":
+            if parts[1] == _luma.MODEL or _devices.get(parts[2], (None, None))[1] == "luma":
+                try:
+                    cmd = json.loads(payload).get("cmd")
+                except Exception:
+                    cmd = None
+                if not _luma.allowed_outgoing(parts[-2], cmd):
+                    _LOGGER.warning("Not sent: %s to a Luma litter box, which is status only", cmd)
+                    return None
+        return await self._client.publish(topic, payload, *args, **kwargs)
+
+
+_luma_trackers: dict = {}   # serial -> luma.Tracker
+
+
+def _handle_luma_message(serial: str, data: dict, cmd) -> bool:
+    """Everything a Luma sends except what every device has in common (start-up, time
+    request, heartbeat). Always True for the rest: the generic handling stores fields it
+    does not know, and the Luma sends cloud storage keys."""
+    if cmd in ("NTP", "NTP_SYNC", "DEVICE_START_EVENT", "HEARTBEAT"):
+        return False
+    tracker = _luma_trackers.get(serial)
+    if tracker is None:
+        tracker = _luma_trackers[serial] = _luma.Tracker(_state.get(serial))
+    before = dict(tracker.state)
+    try:
+        events = tracker.feed(cmd, data)
+    except Exception:
+        _LOGGER.exception("Could not read a %s message from %s...", cmd, serial[:6])
+        events = []
+    state = _state.setdefault(serial, {})
+    for key in before.keys() - tracker.state.keys():
+        state.pop(key, None)
+    state.update(tracker.state)
+    if events:
+        import storage as _storage
+        for event in events:
+            kind = event.pop("type")
+            _storage.log_feeder_event(serial, kind, extra=event)
+            _LOGGER.info("Luma %s...: %s %s", serial[:6], kind, event)
+    _mark_online(serial)
+    if events or tracker.state != before:
+        asyncio.ensure_future(_persist_state_cache(serial))
+        asyncio.ensure_future(_check_and_fire_alerts(serial))
+        asyncio.ensure_future(_publish_ha_state(serial))
+    return True
+
+
 def _service_sub_topic(device_type: str, serial: str) -> str:
     return f"dl/{_topic_model(device_type, serial)}/{serial}/device/service/sub"
 
@@ -389,6 +463,25 @@ def _event_sub_topic(device_type: str, serial: str) -> str:
 
 # ── Commands ───────────────────────────────────────────────────────────────
 
+_FLOW_FIELDS = ("useWaterType", "useWaterDuration", "useWaterInterval")
+_FLOW_DEFAULTS = {"useWaterType": 0, "useWaterDuration": 15, "useWaterInterval": 15}
+
+
+def _bundle_flow_settings(serial: str, payload: dict) -> dict:
+    """A Dockstream 2 (PLWF106, firmware 0.0.17 seen) acks an ATTR_SET_SERVICE
+    carrying only useWaterType with code 0 but keeps its old flow mode; it applies
+    the change only when all three flow fields arrive together. So whenever one is
+    set, the other two are filled in from the last reported state."""
+    if not any(k in payload for k in _FLOW_FIELDS):
+        return payload
+    known = _state.get(serial, {})
+    out = dict(payload)
+    for k in _FLOW_FIELDS:
+        if k not in out:
+            out[k] = known.get(k, _FLOW_DEFAULTS[k])
+    return out
+
+
 async def send_command(serial: str, payload: dict) -> bool:
     global _client_ref
     import time
@@ -400,6 +493,8 @@ async def send_command(serial: str, payload: dict) -> bool:
     if _client_ref is None:
         _LOGGER.warning("send_command: no MQTT client")
         return False
+    if device_type in ha_mqtt._FOUNTAIN_TYPES and payload.get("cmd", "ATTR_SET_SERVICE") == "ATTR_SET_SERVICE":
+        payload = _bundle_flow_settings(serial, payload)
     if payload.get("cmd") == "MANUAL_FEEDING_SERVICE":
         # Every manual dispense (Feed Now, the calibration wizard) is
         # requested by us, unlike a scheduled feed which the feeder fires on
@@ -1020,6 +1115,17 @@ def utc_days_from_shown(plan: dict, offset_min: int) -> list:
     return sorted({((d - 1 + shift) % 7) + 1 for d in days})
 
 
+def migrate_dockstream_type() -> None:
+    """WF01 fountains were added as a Dockstream 2 before the 2.5 L Dockstream had its
+    own type. One that reported another model in its own topics is left alone."""
+    import storage as _storage
+    for serial, cfg in list(_storage.get_devices().items()):
+        if (cfg.get("device_type") == "dockstream2" and serial.upper().startswith("WF01")
+                and cfg.get("wire_model") in (None, "", "PLWF105")):
+            _storage.save_device(serial, {"device_type": "dockstream"})
+            _LOGGER.info("Fountain %s... is now handled as a Dockstream Smart Fountain (PLWF105)", serial[:6])
+
+
 def migrate_plan_days_to_utc() -> None:
     """One time (issue #28): plans saved before this version have the local weekdays
     the editor showed, but the feeder reads repeatDay as UTC weekdays, so a meal whose
@@ -1081,7 +1187,12 @@ def _plan_ack_received(serial: str, acked_plans) -> None:
 _PROTO_FIELDS     = frozenset({"cmd", "msgId", "code", "ts"})
 _SENSITIVE_FIELDS = frozenset({"wifiSsid", "wifiPassword", "audioUrl", "cameraAuthInfo"})
 # Extra names only the debug capture redacts, matched case-insensitively at any depth
-_REDACT_EXTRA_KEYS = frozenset({"ssid", "password", "pwd", "psk", "wifipwd", "bssid", "mac"})
+_REDACT_EXTRA_KEYS = frozenset({"ssid", "password", "pwd", "psk", "wifipwd", "bssid", "mac",
+                                # Luma: cloud storage keys and signed upload links, camera ID, and
+                                # face-print style data of the owner's cats
+                                "accesskeyid", "accesskeysecret", "secretaccesskey", "secretkey", "accesskey",
+                                "sessiontoken", "securitytoken", "token", "uploadurl", "url", "uuid",
+                                "embedding", "embeddings"})
 
 # "Due"/level-style alerts stay true for days until the user acts on them, so
 # a fresh "new" edge can reappear after any add-on restart (_alert_sent is
@@ -1092,6 +1203,7 @@ _REDACT_EXTRA_KEYS = frozenset({"ssid", "password", "pwd", "psk", "wifipwd", "bs
 _THROTTLED_ALERTS = frozenset({
     "food_low", "desiccant_due", "bowl_due", "housing_due", "battery_low",
     "water_low", "filter_due", "cleaning_due",
+    "waste_full", "litter_low",
 })
 _ALERT_THROTTLE_SECS = 86400
 # Alerts that were active when the add-on last ran are remembered on disk, so a
@@ -1420,6 +1532,282 @@ async def _publish_alert_states(serial: str, cfg: dict | None = None):
                                            _alert_conditions(serial, cfg), _alert_published)
     except Exception:
         _LOGGER.exception("Failed to publish alert states for %s...", serial[:6])
+
+
+# ── Collar (RFID tag) pairing, One RFID ───────────────────────────────────
+# Wire format and what was observed: docs/mqtt-protocol.md, "Collar (RFID tag)
+# pairing". One background task per feeder: wait for a collar, check it, pair
+# that one tag (several in one command left only the last one working), then
+# send STOP. The web UI starts it, polls its status and can cancel it while it
+# still waits for a collar.
+RFID_DISCOVER_TIMEOUT_SECS = 60
+RFID_ACK_TIMEOUT_SECS = 15
+RFID_STOP_SEND_TIMEOUT_SECS = 5
+_RFID_CMDS = frozenset({"DISCOVERY_RFID_SERVICE", "ADD_OR_UPDATE_RFID_SERVICE",
+                        "DEL_RFID_SERVICE", "DISCOVERY_STOP_SERVICE"})
+_rfid_pending: dict[tuple[str, str, str], asyncio.Future] = {}   # (serial, cmd, msgId) -> reply
+_rfid_attempts: dict[str, "_RfidAttempt"] = {}                   # serial -> latest attempt
+
+
+class RfidError(Exception):
+    """A pairing that did not work; the text is ours and safe to show."""
+    status = 400
+
+
+class RfidBusy(RfidError):
+    status = 409
+
+
+class RfidTooLate(RfidError):
+    status = 409
+
+
+class RfidNotFound(RfidError):
+    status = 404
+
+
+class _RfidCancelled(Exception):
+    """The user cancelled while the feeder was still waiting for a collar."""
+
+
+class _RfidAttempt:
+    def __init__(self, pet_id: str | None):
+        self.id = uuid.uuid4().hex
+        self.pet_id = pet_id
+        self.state = "waiting"            # waiting -> pairing -> done | failed | cancelled
+        self.result: dict = {}
+        self.cancel_requested = asyncio.Event()
+        self.closing = False              # outcome decided, STOP still going out
+        self.msg_id: str | None = None    # msgId of the current request; STOP reuses it
+        self.stop_sent = False
+        self.task: asyncio.Task | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.state in ("waiting", "pairing")
+
+    def view(self) -> dict:
+        return {"attempt": self.id, "state": self.state, "pet_id": self.pet_id, **self.result}
+
+
+def _valid_rfid_tag(tag) -> bool:
+    return isinstance(tag, str) and 6 <= len(tag) <= 20 and tag.isascii() and tag.isdigit()
+
+
+def _rfid_code(reply: dict | None) -> int | None:
+    """The reply's code if it is a real int (not True or "0"), else None."""
+    code = (reply or {}).get("code")
+    return code if type(code) is int else None
+
+
+def _pet_tag(pet: dict) -> str:
+    """A pet's stored tag as a string, like the eating-event handler compares it."""
+    tag = pet.get("rfid_tag")
+    return "" if tag is None else str(tag)
+
+
+def _pet_with_tag(pets: dict, tag: str, other_than: str | None = None) -> str | None:
+    return next((pid for pid, p in pets.items() if _pet_tag(p) == tag and pid != other_than), None)
+
+
+def _handle_rfid_reply(serial: str, data: dict) -> None:
+    cmd, msg_id = data.get("cmd"), data.get("msgId")
+    _LOGGER.info("%s reply from %s...: code=%s", cmd, serial[:6], data.get("code"))
+    fut = _rfid_pending.get((serial, cmd, msg_id)) if isinstance(msg_id, str) else None
+    if fut and not fut.done():
+        fut.set_result(data)
+
+
+@contextlib.contextmanager
+def _rfid_expect(serial: str, cmd: str, msg_id: str):
+    """Register for the reply to (cmd, msg_id) before the request goes out."""
+    key = (serial, cmd, msg_id)
+    fut = asyncio.get_running_loop().create_future()
+    _rfid_pending[key] = fut
+    try:
+        yield fut
+    finally:
+        _rfid_pending.pop(key, None)
+
+
+async def _rfid_wait(fut: asyncio.Future, timeout: float, cancel: asyncio.Event | None = None) -> dict | None:
+    """The reply, or None on timeout. Raises _RfidCancelled if cancel is set first."""
+    waiters = {fut}
+    cancel_wait = asyncio.ensure_future(cancel.wait()) if cancel else None
+    if cancel_wait:
+        waiters.add(cancel_wait)
+    try:
+        await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        if cancel_wait:
+            cancel_wait.cancel()
+    if fut.done():
+        return fut.result()
+    if cancel and cancel.is_set():
+        raise _RfidCancelled()
+    return None
+
+
+async def _rfid_send(serial: str, payload: dict) -> None:
+    # The payload's msgId overrides send_command's own (its payload is spread last).
+    _LOGGER.info("Sending %s to %s...", payload["cmd"], serial[:6])
+    if not await send_command(serial, payload):
+        raise RfidError("Could not send the command to the feeder.")
+
+
+async def _rfid_send_stop(serial: str, msg_id: str) -> bool:
+    """End pairing mode, best effort: False if the publish failed or took
+    longer than RFID_STOP_SEND_TIMEOUT_SECS. Task cancellation still propagates."""
+    try:
+        return await asyncio.wait_for(
+            send_command(serial, {"cmd": "DISCOVERY_STOP_SERVICE", "msgId": msg_id}),
+            RFID_STOP_SEND_TIMEOUT_SECS)
+    except TimeoutError:
+        return False
+    except Exception:
+        _LOGGER.exception("Could not end pairing mode on %s...", serial[:6])
+        return False
+
+
+async def _rfid_discover(serial: str, attempt: _RfidAttempt) -> str:
+    """Wait for a collar held to the reader and return its tag."""
+    attempt.msg_id = uuid.uuid4().hex
+    request = {"cmd": "DISCOVERY_RFID_SERVICE", "msgId": attempt.msg_id}
+    with _rfid_expect(serial, request["cmd"], attempt.msg_id) as fut:
+        await _rfid_send(serial, request)
+        reply = await _rfid_wait(fut, RFID_DISCOVER_TIMEOUT_SECS, attempt.cancel_requested)
+    if reply is None:
+        raise RfidError("No collar was read. Hold the collar flat against the front of the feeder and try again.")
+    rfids = reply.get("rfids")
+    if (_rfid_code(reply) != 0 or not isinstance(rfids, list) or not rfids
+            or not all(_valid_rfid_tag(t) for t in rfids)):
+        raise RfidError("The feeder could not read the collar. Try again.")
+    if len(set(rfids)) > 1:
+        raise RfidError("More than one collar was read. Hold only one collar near the feeder.")
+    return rfids[0]
+
+
+def _check_rfid_owner(pet_id: str | None, tag: str) -> None:
+    """Refuse a collar that belongs to a different pet than the one picked."""
+    import storage as _storage
+    pets = _storage.get_pets()
+    owner = _pet_with_tag(pets, tag, other_than=pet_id)
+    if pet_id and owner:
+        raise RfidError(f"This collar belongs to {pets[owner].get('name') or 'another pet'}. "
+                        "Pick that pet, or remove the tag from its profile first.")
+
+
+async def _rfid_add(serial: str, attempt: _RfidAttempt, tag: str) -> None:
+    """Pair the tag. STOP goes out straight after ADD with the same msgId, as
+    the vendor app does; the ack may arrive while STOP is being sent."""
+    attempt.msg_id = uuid.uuid4().hex
+    request = {"cmd": "ADD_OR_UPDATE_RFID_SERVICE", "rfids": [tag], "msgId": attempt.msg_id}
+    with _rfid_expect(serial, request["cmd"], attempt.msg_id) as fut:
+        await _rfid_send(serial, request)
+        attempt.stop_sent = await _rfid_send_stop(serial, attempt.msg_id)
+        ack = await _rfid_wait(fut, RFID_ACK_TIMEOUT_SECS)
+    code = _rfid_code(ack)
+    if code is None:
+        raise RfidError("The feeder did not confirm the pairing, so it is not known whether the collar "
+                        "was paired. Try again.")
+    if code != 0:
+        raise RfidError(f"The feeder refused the pairing (code {code}).")
+
+
+def _link_rfid_pet(pet_id: str | None, tag: str) -> dict:
+    """After the feeder confirmed: store the tag on the pet, if that is still
+    right. The pets are read again, as they may have changed during the wait."""
+    import storage as _storage
+    if not pet_id:
+        return {"pet_linked": False}
+    pets = _storage.get_pets()
+    if pet_id not in pets:
+        return {"pet_linked": False, "pet_note": "pet_removed"}
+    if _pet_with_tag(pets, tag, other_than=pet_id):
+        return {"pet_linked": False, "pet_note": "tag_taken"}
+    if _pet_tag(pets[pet_id]) != tag:
+        _storage.save_pet(pet_id, {"rfid_tag": tag})
+        if _pet_tag(_storage.get_pets().get(pet_id, {})) != tag:   # storage swallows write errors
+            return {"pet_linked": False, "pet_note": "save_failed"}
+        schedule_ha_pets_publish()
+    return {"pet_linked": True}
+
+
+async def _rfid_close(serial: str, attempt: _RfidAttempt, state: str, result: dict) -> None:
+    """Send STOP (retried once) before the outcome is shown. Until then the
+    attempt counts as running, so a new pairing can't start before this STOP."""
+    attempt.closing = True
+    try:
+        if not attempt.stop_sent:
+            for _ in range(2):
+                if await _rfid_send_stop(serial, attempt.msg_id):
+                    break
+    finally:
+        attempt.state, attempt.result = state, result
+        _LOGGER.info("Collar pairing on %s...: %s", serial[:6], state)
+
+
+async def _rfid_run(serial: str, attempt: _RfidAttempt) -> None:
+    import storage as _storage
+    state, result = "failed", {"message": "Pairing failed."}
+    try:
+        tag = await _rfid_discover(serial, attempt)
+        _check_rfid_owner(attempt.pet_id, tag)
+        if attempt.cancel_requested.is_set():   # cancelled in the same moment the collar was read
+            raise _RfidCancelled()
+        attempt.state = "pairing"
+        await _rfid_add(serial, attempt, tag)
+        _LOGGER.info("Paired collar ...%s with %s...", tag[-4:], serial[:6])
+        result = {"tag": tag, **_link_rfid_pet(attempt.pet_id, tag)}
+        _storage.set_last_paired_rfid_tag(serial, tag, linked=result["pet_linked"])
+        state = "done"
+    except _RfidCancelled:
+        state, result = "cancelled", {"message": "Pairing cancelled."}
+    except RfidError as exc:
+        result = {"message": str(exc)}
+    except asyncio.CancelledError:
+        result = {"message": "Pairing was interrupted."}
+        raise
+    except Exception:
+        _LOGGER.exception("Collar pairing on %s... failed", serial[:6])
+    finally:
+        await _rfid_close(serial, attempt, state, result)
+
+
+def rfid_pair_start(serial: str, pet_id: str | None = None) -> dict:
+    """Start pairing the next collar held to the feeder (up to
+    RFID_DISCOVER_TIMEOUT_SECS). The collar paired before stops opening the lid.
+    After the feeder confirms, the tag is recorded for the feeder and, if still
+    safe, on pet_id. Poll rfid_pair_status for the outcome."""
+    import storage as _storage
+    if _devices.get(serial, (None, None))[1] != "one_rfid":
+        raise RfidError("Collar pairing is only available on the One RFID feeder.")
+    if not _online.get(serial):
+        raise RfidError("The feeder is offline.")
+    if pet_id and pet_id not in _storage.get_pets():
+        raise RfidError("Unknown pet.")
+    current = _rfid_attempts.get(serial)
+    if current and current.running:
+        raise RfidBusy("A pairing is already running on this feeder.")
+    attempt = _RfidAttempt(pet_id or None)
+    _rfid_attempts[serial] = attempt
+    attempt.task = asyncio.ensure_future(_rfid_run(serial, attempt))
+    return attempt.view()
+
+
+def rfid_pair_status(serial: str) -> dict:
+    attempt = _rfid_attempts.get(serial)
+    return attempt.view() if attempt else {"state": "none"}
+
+
+def rfid_pair_cancel(serial: str, attempt_id) -> None:
+    """Cancel the given attempt while the feeder still waits for a collar."""
+    attempt = _rfid_attempts.get(serial)
+    if attempt is None or attempt.id != attempt_id or not attempt.running or attempt.closing:
+        raise RfidNotFound("No such pairing is running.")
+    if attempt.state != "waiting":
+        raise RfidTooLate("Too late to cancel: the collar is already being paired.")
+    attempt.cancel_requested.set()
 
 
 # ── HA command handling ────────────────────────────────────────────────────
@@ -1970,6 +2358,13 @@ def _handle_message(serial: str, topic_str: str, raw: str):
 
     if _devices.get(serial, (None, None))[1] == "polar" and _handle_polar_message(serial, topic_str, data, cmd):
         return
+    if _devices.get(serial, (None, None))[1] == "luma" and _handle_luma_message(serial, data, cmd):
+        return
+
+    if cmd in _RFID_CMDS:
+        _handle_rfid_reply(serial, data)
+        _mark_online(serial)
+        return
 
     if cmd == "NTP":
         _LOGGER.info("NTP request from %s...", serial[:6])
@@ -2054,7 +2449,10 @@ def _handle_message(serial: str, topic_str: str, raw: str):
                                  if str(p.get("rfid_tag", "")) == act_tag),
                                 None,
                             )
-                            if pet_id is None:
+                            # A collar paired from this app without a pet stays unlinked.
+                            unlinked = (cfg.get("last_paired_rfid_unlinked")
+                                        and cfg.get("last_paired_rfid_tag") == act_tag)
+                            if pet_id is None and not unlinked:
                                 pet_ids = cfg.get("pet_ids", [])
                                 pet_id  = pet_ids[0] if pet_ids else None
                             # Auto-save tag to pet profile if not already stored
@@ -2956,15 +3354,15 @@ async def _respond_ntp(request_topic: str, device_ts_ms=None) -> None:
     # Cloud-style reply (see USE_CLOUD_STYLE_TIME_SYNC): calibrationTag false
     # unless the request's clock is off AND jumping it is safe.
     calibration, send_sync = True, False
-    if _devices.get(serial, (None, None))[1] == "polar":
-        # The real cloud answers a Polar with calibrationTag false (OBSERVED in a relay capture).
+    if _devices.get(serial, (None, None))[1] in ("polar", "luma"):
+        # The real cloud answers a Polar and a Luma with calibrationTag false (OBSERVED in captures).
         calibration = False
     if (_uses_cloud_time_sync(serial) and isinstance(device_ts_ms, (int, float)) and device_ts_ms > 1e12):
         import time as _t
         req_offset = round(_t.time() - device_ts_ms / 1000.0)
         _ntp_logger.info("NTP request from %s... (%s) carried a clock %+ds off",
                          serial[:6], _device_name(serial), req_offset)
-        if abs(req_offset) <= CLOCK_OFFSET_THRESHOLD_SECS:
+        if abs(req_offset) <= _clock_threshold_secs:
             calibration = False
         else:
             reason, _ = _clock_hold_reason(serial, req_offset, _t.time())
@@ -2985,7 +3383,7 @@ async def _respond_ntp(request_topic: str, device_ts_ms=None) -> None:
                 and isinstance(device_ts_ms, (int, float)) and device_ts_ms > 1e12):
             import time as _t
             req_offset = round(_t.time() - device_ts_ms / 1000.0)
-            if abs(req_offset) > CLOCK_OFFSET_THRESHOLD_SECS:
+            if abs(req_offset) > _clock_threshold_secs:
                 # Always logged (not just when a meal is at stake): comparing this
                 # with the first heartbeat after the reply shows whether the
                 # feeder actually applied the reply (see CLOCK OFF lines).
@@ -3149,7 +3547,7 @@ async def _notify_skipped_feeds(serial: str, offset: int, meals: list) -> None:
 async def _check_device_clock(serial: str, device_ts_ms) -> None:
     """Compares a heartbeat's own timestamp to real time. Every heartbeat
     carries the device's clock, so a wrong one is visible within about a
-    minute. If it's off by more than CLOCK_OFFSET_THRESHOLD_SECS, pushes a
+    minute. If it's off by more than the clock correction threshold, pushes a
     time sync (rate limited, with backoff if the device doesn't take it).
     Positive offset means the device clock is slow."""
     import time as _t
@@ -3158,10 +3556,10 @@ async def _check_device_clock(serial: str, device_ts_ms) -> None:
     now = _t.time()
     offset = round(now - device_ts_ms / 1000.0)
     _clock_offset[serial] = offset
-    if _devices.get(serial, (None, None))[1] == "polar":
-        return  # reported only, never corrected (see device_types/feeders/polar.py)
+    if _devices.get(serial, (None, None))[1] in ("polar", "luma"):
+        return  # reported only, never corrected (see device_types/feeders/polar.py, luma.py)
     fix = _clock_fix_state.setdefault(serial, {"last_push": 0.0, "tries": 0, "backoff_until": 0.0})
-    if abs(offset) <= CLOCK_OFFSET_THRESHOLD_SECS:
+    if abs(offset) <= _clock_threshold_secs:
         fix["tries"] = 0
         fix.pop("held_since", None)
         return
@@ -3413,7 +3811,7 @@ async def _mqtt_loop():
                 keepalive=60,
             ) as client:
                 import time as _time
-                _client_ref = client
+                _client_ref = _DeviceGuard(client)
                 import storage as _storage
 
                 # Subscribed once, up front: covers every device's own

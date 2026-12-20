@@ -2,6 +2,18 @@
 
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
+## 2026.12.4
+- Fountain cards now show the flow mode: Continuous, Intermittent or Smart (on wider screens; phones hide the extra card stats as before)
+- Fixed: choosing Intermittent flow on the Dockstream 2 did nothing; the fountain only applies the flow mode when its on and off minutes are sent with it (issue #42, contributed by Molier, PR #43)
+- Fixed: a Dockstream 2 that reports its scale as a stream of readings never logged a drink, so Intake Today stayed at 0; drinks are now counted from the weight (issue #44, contributed by Molier, PR #45)
+- New: pair a One RFID collar from Petlibro Local, without the Petlibro app. Pick the pet on the Maintenance tab, tap Pair a collar and hold the collar to the front of the feeder. A collar paired before stops opening the lid (contributed by maslygan, PR #40)
+- New setting: Clock Correction Threshold under Settings > General, from 5 to 300 seconds. The default stays at 30, so nothing changes unless you set it. A feeder that came back 28 seconds slow after a power cut stayed 28 seconds late at every meal, because 28 is within 30 (contributed by maslygan, PR #41)
+- New Home Assistant Photo entity on each pet's device, showing the photo uploaded on the Pets page, for dashboards (contributed by gabesipes, PR #46)
+- When a translation is missing newer text, English is now shown instead of the text's internal name (contributed by maslygan, PR #40)
+- New: Luma Smart Litter Box (PLLB001), **early beta and status only**: activity, cat inside or nearby, litter, waste bin, faults, visits with duration and weight, alerts and Home Assistant entities (issue #20, built on mkshb's protocol notes and captures). It has not been tested on a real Luma yet. Petlibro Local never starts, stops or changes anything on the litter box. It needs two router rules instead of the usual DNS override, see docs/luma.md. For controls and the camera, see mkshb's own integration, petlibro-mqtt
+- The debug capture now also removes cloud storage keys, upload links and camera IDs
+- The 2.5 L Dockstream Smart Fountain (PLWF105, serial starting WF01) now has its own device type instead of being listed as a Dockstream 2 (suggested by Peter1994). A fountain you already added is switched over by itself and keeps its settings, history and Home Assistant entities. It also gets its own black and white pictures
+
 ## 2026.12.3
 - Fixed: Water Level read about 600 ml too high on the Dockstream 2 and the 2.5 L Dockstream (WF01), because the fountain weighs its container along with the water (reported and measured by Peter1994). The container's weight is now taken off in the app and in Home Assistant. 600 g is used for both models; for an exact figure, the Maintenance tab has a new Empty Container setting. **Your Water Level will drop by about 600 ml once after updating**, so adjust any automation that compares it with a number. Drinks were never affected. The cordless and RFID fountains are unchanged, since I have no empty reading from either
 - Fixed: the Low water alert could never go off on the 2.5 L Dockstream while its container was on, because its alert level is less than the empty container weighs. On the Dockstream 2 it goes off at the same point as before. The Alert Threshold in the Maintenance tab is now the amount of water left, so it shows a lower number than before on the Dockstream 2
