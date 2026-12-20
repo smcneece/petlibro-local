@@ -925,15 +925,81 @@ def pet_sensor_keys(pet: dict, devices: dict) -> list[str]:
     return [k for k, (g, _) in _PET_SENSORS.items() if g in groups]
 
 
-def pet_entity_configs(pet: dict, devices: dict) -> list[tuple[str, dict]]:
-    pet_id = pet["id"]
-    name = pet.get("name") or "Pet"
-    device = {
-        "identifiers":  [f"petlibro_local_{_pet_node(pet_id)}"],
-        "name":         name,
+def _pet_device(pet: dict) -> dict:
+    return {
+        "identifiers":  [f"petlibro_local_{_pet_node(pet['id'])}"],
+        "name":         pet.get("name") or "Pet",
         "manufacturer": "Petlibro Local",
         "model":        "Pet",
     }
+
+
+# The pet's photo, as an MQTT image entity. HA serves it to dashboards through its
+# own authenticated image proxy, so a card can show it without reaching the add-on.
+_PHOTO_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+
+
+def pet_photo_file(pet_id: str):
+    """(path, content type) of a pet's uploaded photo, or None."""
+    import os
+    for ext, ctype in _PHOTO_TYPES.items():
+        path = f"/data/images/pet_{pet_id}.{ext}"
+        if os.path.exists(path):
+            return path, ctype
+    return None
+
+
+def pet_photo_topic(pet_id: str) -> str:
+    return f"{_STATE_PREFIX}/{_pet_node(pet_id)}/photo/image"
+
+
+def _pet_photo_disc_topic(pet_id: str) -> str:
+    return f"{_DISCOVERY_PREFIX}/image/petlibro_{_pet_node(pet_id)}_photo/config"
+
+
+def pet_photo_config(pet: dict, content_type: str) -> dict:
+    pet_id = pet["id"]
+    return {
+        "has_entity_name":   True,
+        "device":            _pet_device(pet),
+        "name":              "Photo",
+        "unique_id":         f"petlibro_{_pet_node(pet_id)}_photo",
+        "default_entity_id": f"image.petlibro_{_pet_slug(pet.get('name') or 'Pet', pet_id)}_photo",
+        "image_topic":       pet_photo_topic(pet_id),
+        "content_type":      content_type,
+    }
+
+
+async def publish_pet_photo(client, pet: dict, published: dict):
+    """Publish the photo entity and image bytes when the photo is new or changed,
+    or remove the entity when the pet has no photo."""
+    import os
+    pet_id = pet["id"]
+    disc = _pet_photo_disc_topic(pet_id)
+    found = pet_photo_file(pet_id)
+    if not found:
+        if published.get(disc) != "":
+            await client.publish(disc, "", retain=True)
+            await client.publish(pet_photo_topic(pet_id), b"", retain=True)
+            published[disc] = ""
+        return
+    path, ctype = found
+    payload = json.dumps(pet_photo_config(pet, ctype))
+    if published.get(disc) != payload:
+        await client.publish(disc, payload, retain=True)
+        published[disc] = payload
+    st = os.stat(path)
+    stamp = f"{path}:{st.st_mtime_ns}:{st.st_size}"
+    if published.get(pet_photo_topic(pet_id)) != stamp:
+        with open(path, "rb") as f:
+            await client.publish(pet_photo_topic(pet_id), f.read(), retain=True)
+        published[pet_photo_topic(pet_id)] = stamp
+
+
+def pet_entity_configs(pet: dict, devices: dict) -> list[tuple[str, dict]]:
+    pet_id = pet["id"]
+    name = pet.get("name") or "Pet"
+    device = _pet_device(pet)
     out = []
     for key in pet_sensor_keys(pet, devices):
         fields = _PET_SENSORS[key][1]
@@ -999,6 +1065,7 @@ async def publish_pet(client, pet: dict, devices: dict, summary: dict, published
         if published.get(topic) != value:
             await client.publish(topic, value, retain=True)
             published[topic] = value
+    await publish_pet_photo(client, pet, published)
 
 
 async def retract_pet(client, pet_id: str, published: dict):
@@ -1006,6 +1073,8 @@ async def retract_pet(client, pet_id: str, published: dict):
     for key in _PET_SENSORS:
         await client.publish(f"{_DISCOVERY_PREFIX}/sensor/petlibro_{_pet_node(pet_id)}_{key}/config", "", retain=True)
         await client.publish(pet_state_topic(pet_id, key), "", retain=True)
+    await client.publish(_pet_photo_disc_topic(pet_id), "", retain=True)
+    await client.publish(pet_photo_topic(pet_id), b"", retain=True)
     for topic in [t for t in published if f"/{_pet_node(pet_id)}" in t or f"_{_pet_node(pet_id)}_" in t]:
         published.pop(topic, None)
 

@@ -953,6 +953,7 @@ async def handle_api_pet_image_upload(request):
             return web.Response(status=413, text="Image too large")
         image_url = f"{ingress_path}/images/{img_name}"
         storage.save_pet(pet_id, {"image_url": image_url})
+        devices.schedule_ha_pets_publish()
         _LOGGER.info("Pet image saved for %s", pet_id[:8])
         return web.json_response({"image_url": image_url})
     except Exception:

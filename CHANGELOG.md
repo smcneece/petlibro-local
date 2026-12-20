@@ -2,6 +2,9 @@
 
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
+## Unreleased
+- New Home Assistant Photo entity on each pet's device, showing the photo uploaded on the Pets page (contributed by gabesipes). It appears once a pet has a photo, updates when the photo is replaced, and goes away if the pet is deleted. Dashboards can show it, for example as the pet's picture in a card
+
 ## 2026.12.3
 - Fixed: Water Level read about 600 ml too high on the Dockstream 2 and the 2.5 L Dockstream (WF01), because the fountain weighs its container along with the water (reported and measured by Peter1994). The container's weight is now taken off in the app and in Home Assistant. 600 g is used for both models; for an exact figure, the Maintenance tab has a new Empty Container setting. **Your Water Level will drop by about 600 ml once after updating**, so adjust any automation that compares it with a number. Drinks were never affected. The cordless and RFID fountains are unchanged, since I have no empty reading from either
 - Fixed: the Low water alert could never go off on the 2.5 L Dockstream while its container was on, because its alert level is less than the empty container weighs. On the Dockstream 2 it goes off at the same point as before. The Alert Threshold in the Maintenance tab is now the amount of water left, so it shows a lower number than before on the Dockstream 2
