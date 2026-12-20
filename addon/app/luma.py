@@ -65,6 +65,15 @@ def waste_bin_missing(state: dict):
     return None if not isinstance(inplace, bool) else not inplace
 
 
+def waste_bin_full(state: dict):
+    """The Luma reports the bin as full while it is pulled out (rubbishFullState goes true
+    the moment the bin leaves, false when it is back). A missing bin is not a full one."""
+    if waste_bin_missing(state) is True:
+        return False
+    full = state.get("rubbishFullState")
+    return full if isinstance(full, bool) else None
+
+
 def fault(state: dict):
     """True with any hardware fault, None before the first full state."""
     known = [state[k] for k in FAULTS if k in state]
