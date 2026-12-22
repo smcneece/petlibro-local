@@ -35,6 +35,9 @@ _MODEL_NAMES = {
 }
 
 _FOUNTAIN_TYPES = {"dockstream", "dockstream2", "dockstream2_cordless", "dockstream_rfid"}
+# The 2.5 L Dockstream (PLWF105) never reports waterStopSwitch and ignores it when sent
+# (issue #50, firmware 1.1.11), so it gets no pump switch.
+NO_PUMP_SWITCH = {"dockstream"}
 
 # Built-in icon names — keep in sync with display_matrix.ICON_FRAMES keys.
 # "None" (id 0) means revert to text mode. -1 = custom frame (salute etc.)
@@ -344,14 +347,15 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
         })))
 
         # waterStopSwitch=0 → pump running (ON), =1 → pump stopped (OFF)
-        entities.append(("switch", "pump", _e(serial, "pump", b, {
-            "name":          "Pump",
-            "state_topic":   state_topic(serial, "pump"),
-            "command_topic": cmd_topic(serial, "pump"),
-            "payload_on":    "ON",
-            "payload_off":   "OFF",
-            "icon":          "mdi:water-pump",
-        })))
+        if device_type not in NO_PUMP_SWITCH:
+            entities.append(("switch", "pump", _e(serial, "pump", b, {
+                "name":          "Pump",
+                "state_topic":   state_topic(serial, "pump"),
+                "command_topic": cmd_topic(serial, "pump"),
+                "payload_on":    "ON",
+                "payload_off":   "OFF",
+                "icon":          "mdi:water-pump",
+            })))
 
         entities.append(("switch", "light", _e(serial, "light", b, {
             "name":          "Light",
@@ -826,7 +830,9 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
                 "name": name, "state_topic": state_topic(serial, key), **extra})))
         for key, name, extra in (
             ("cat_inside", "Cat Inside", {"device_class": "occupancy", "icon": "mdi:cat"}),
-            ("cat_nearby", "Cat Nearby", {"device_class": "motion"}),
+            ("cat_nearby", "Cat Nearby", {"device_class": "motion",
+                                            # it flickers several times a second while a cat is near
+                                            "off_delay": 5}),
             ("door", "Door", {"device_class": "door"}),
             ("auto_clean_waiting", "Auto Clean Waiting", {"icon": "mdi:timer-sand"}),
             ("cleaning_interrupted", "Cleaning Interrupted", {"device_class": "problem"}),
@@ -884,6 +890,8 @@ async def retract_legacy_entities(client, serial: str, cfg: dict):
     stale: list[tuple[str, str]] = []
     if device_type == "one_rfid":
         stale.append(("switch", "light"))
+    if device_type in NO_PUMP_SWITCH:
+        stale.append(("switch", "pump"))
     for component, key in stale:
         topic = _disc_topic(component, serial, key)
         await client.publish(topic, "", retain=True)
@@ -1126,7 +1134,8 @@ def get_command_topics(serial: str, device_type: str) -> list[str]:
     """Return all HA command topics this device should subscribe to."""
     topics: list[str] = []
     if device_type in _FOUNTAIN_TYPES:
-        topics.append(cmd_topic(serial, "pump"))
+        if device_type not in NO_PUMP_SWITCH:
+            topics.append(cmd_topic(serial, "pump"))
         for key in ("mark_cleaned", "reset_filter", "filter_life", "light_schedule", "light_on_time",
                     "light_off_time", "flow_mode", "flow_on_minutes", "flow_off_minutes"):
             topics.append(cmd_topic(serial, key))

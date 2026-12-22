@@ -338,10 +338,10 @@ function buildControlsTab(device) {
   const scheduleEnabled = device.lightAgingType === 2;
   return `
   <div class="toggle-list">
-    <div class="toggle-row">
+    ${device.device_type === "dockstream" ? "" : `<div class="toggle-row">
       <span class="toggle-label">${t("overview.pump")}</span>
       <button class="toggle-switch ${pumpOn ? "sw-on" : "sw-off"}" id="ctrl-pump"></button>
-    </div>
+    </div>`}
     <div class="toggle-row">
       <span class="toggle-label">${t("overview.light")}</span>
       <button class="toggle-switch ${lightOn ? "sw-on" : "sw-off"}" id="ctrl-light"></button>

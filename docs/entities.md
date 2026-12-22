@@ -128,7 +128,7 @@ The binary sensors above are the feeder's alert conditions (`device_class: probl
 
 | Entity | Type | Description |
 |--------|------|-------------|
-| Pump | Switch | Pump on/off (waterStopSwitch, inverted) |
+| Pump | Switch | Pump on/off (waterStopSwitch, inverted). Not on the 2.5 L Dockstream (WF01), which has no pump control |
 | Light | Switch | LED ring light on/off |
 | Water Level | Sensor | Current water level in mL. On the Dockstream 2 and the 2.5 L Dockstream the empty container's weight is taken off, see [the device notes](devices.md) |
 | Last Drink | Sensor (diagnostic) | Timestamp of the last detected drink |

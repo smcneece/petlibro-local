@@ -345,6 +345,7 @@ async function saveSettings(fromTab) {
   const statusEl = document.getElementById("mqtt-status");
   statusEl.className = "mqtt-status";
   try {
+    const langBefore = _settings.language;
     const result = await api("POST", "/api/settings", body);
     _settings = result;
     if (clockInput) clockInput.value = result.clock_correction_threshold_secs;   // as clamped
@@ -361,6 +362,11 @@ async function saveSettings(fromTab) {
     // Refresh device render since units may have changed
     _lastDeviceRenderKey = "";
     renderDevices();
+    // A new language shows everywhere only after a reload, so reload once "Saved" has shown
+    if (body.language && body.language !== langBefore) {
+      try { sessionStorage.setItem("pl_reopen_settings", fromTab); } catch {}
+      setTimeout(() => location.reload(), 800);
+    }
   } catch(e) { alert(t("settings.save_failed", {error: e.message})); }
 }
 

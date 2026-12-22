@@ -16,6 +16,8 @@ Back to the [README](../README.md).
 
 You can get alerts for low litter, a full or missing waste bin, a fault, the filter, and the Luma going offline. Everything is in Home Assistant too, see [Home Assistant entities](entities.md#luma-smart-litter-box-early-beta).
 
+**Cat Nearby** flickers several times a second while something is in front of the Luma, so in Home Assistant it waits 5 seconds before switching off. **Cat Inside** can also come on for a moment when the waste bin is pulled out or put back; that isn't counted as a visit, but an automation would see it.
+
 A visit shows up about half a minute after the cat leaves, because the last readings arrive late. If you link exactly one pet to the Luma, visits carry its name. With more than one they say "A cat": the Luma only sends a number for the cat it recognized, and I can't tell yet which of your pets that is.
 
 ## What it doesn't do
@@ -35,7 +37,9 @@ This needs a router that can block one port and redirect another for a single de
    - If the Luma and Home Assistant are on the same network, the redirect also needs a masquerade (source NAT) rule.
 
    mkshb's [network guide](https://github.com/mkshb/petlibro-mqtt/blob/main/docs/network-setup.md) has the steps for UniFi, OpenWrt, OPNsense, pfSense and MikroTik. They are the same for Petlibro Local.
-3. In Petlibro Local, go to **Add Device** and run **Auto Setup**. It stops Mosquitto for up to a minute, which reboots your other Petlibro devices, so avoid feeding times.
+3. Make the router change first: Auto Setup only waits about a minute for the Luma. Then, in Petlibro Local, go to **Add Device** and run **Auto Setup**. It stops Mosquitto for up to a minute, which reboots your other Petlibro devices, so avoid feeding times.
+
+   Running Petlibro Local in Docker with the broker on another machine? Point the 1883 redirect at the machine running Petlibro Local for Auto Setup, then back at your broker, and add the login Auto Setup shows to your broker yourself (tip from mkshb).
 
 > ⚠️ **Don't block port 8883 without the redirect.** The Luma would then send its login, and temporary keys for its cloud storage, over the internet unencrypted.
 

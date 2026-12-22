@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-VERSION = "2026.12.4"
+VERSION = "2026.12.5"
 
 # Deployment mode (PR #21, MikeFez). As a Home Assistant add-on the Supervisor
 # injects SUPERVISOR_TOKEN and ingress fronts the UI. A standalone Docker container
@@ -378,6 +378,10 @@ async def handle_api_device_add(request):
                     await asyncio.sleep(30)
                     devices.suppress_alerts(False)
                 asyncio.ensure_future(_lift_suppress())
+            elif login_result == "error" and not _IS_ADDON:
+                # Expected standalone: there is no Mosquitto add-on to add the login to
+                _LOGGER.info("Device %s... added. Add its MQTT login to your broker yourself "
+                             "(docs/standalone.md)", serial[:6])
             elif login_result == "error":
                 _LOGGER.error(
                     "Device %s... added to storage but Mosquitto login save failed — "

@@ -1,15 +1,18 @@
-"""HA REST API helpers."""
+"""HA REST API helpers. Standalone without HA_TOKEN there is no Home Assistant to ask, so
+every helper returns its empty result instead of calling http://supervisor."""
 
 import logging
 
 import aiohttp
 
-from ha_config import HA_API_URL, _headers
+from ha_config import HA_API_URL, _headers, ha_configured
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def get_ha_version() -> str:
+    if not ha_configured():
+        return ""
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(
@@ -28,6 +31,8 @@ async def get_ha_version() -> str:
 
 async def get_notify_services() -> list:
     """Returns sorted list of service slugs under the HA notify domain."""
+    if not ha_configured():
+        return []
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(
@@ -52,7 +57,7 @@ async def get_mobile_notify_targets(notify_services: list) -> list:
     import re as _re
 
     mobile = [s for s in notify_services if s.startswith("mobile_app_")]
-    if not mobile:
+    if not mobile or not ha_configured():
         return []
 
     slug_to_label: dict[str, str] = {}
@@ -116,6 +121,8 @@ async def get_mobile_notify_targets(notify_services: list) -> list:
 
 async def get_ha_areas() -> list[str]:
     """Return sorted list of HA area names via the template endpoint."""
+    if not ha_configured():
+        return []
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(

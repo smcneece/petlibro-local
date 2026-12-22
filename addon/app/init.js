@@ -249,6 +249,13 @@ async function detectLanguage(availableLangs) {
   if (isMqttConfigured() && _devices.length > 0 && _pets.length === 0) {
     switchTab("pets");
   }
+  // Back to the Settings page the language was changed on (settings.js reloads for it)
+  const reopen = sessionStorage.getItem("pl_reopen_settings");
+  if (reopen) {
+    sessionStorage.removeItem("pl_reopen_settings");
+    switchTab("settings");
+    switchSettingsTab(reopen);
+  }
 
   setInterval(pollRefresh, 8000);
 })();

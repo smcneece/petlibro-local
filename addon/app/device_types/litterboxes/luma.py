@@ -23,7 +23,7 @@ def compute_alerts(state: dict, cfg: dict, online: bool) -> set:
     notif = cfg.get("notifications", {})
     due = state.get("filterNextReplacementTimestamp")
     found = {
-        "waste_full":    state.get("rubbishFullState") is True,
+        "waste_full":    luma.waste_bin_full(state) is True,
         "waste_missing": luma.waste_bin_missing(state) is True,
         "litter_low":    state.get("luma_low_litter") is True,
         "litter_fault":  luma.fault(state) is True,

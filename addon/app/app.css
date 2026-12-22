@@ -456,6 +456,18 @@
     transition: opacity .3s;
   }
   .save-indicator.show { opacity: 1; }
+  /* Settings pages: a normal-sized, centered Save button. "Saved" briefly covers the
+     label inside the button, in white so it reads on the blue, and keeps the label centered. */
+  #btn-save-general, #btn-save-notifications, #btn-save-mqtt, #btn-save-audio-settings {
+    display: block; width: auto; min-width: 160px; margin: 8px auto 0; padding: 8px 28px;
+    position: relative; text-align: center; white-space: nowrap;
+  }
+  #btn-save-general .save-indicator, #btn-save-notifications .save-indicator,
+  #btn-save-mqtt .save-indicator, #btn-save-audio-settings .save-indicator {
+    position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+    background: inherit; border-radius: inherit; color: #fff; font-size: 14px; font-weight: 700;
+    pointer-events: none;
+  }
 
   /* ── Modal ── */
   .modal-backdrop {

@@ -2,6 +2,14 @@
 
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
+## 2026.12.5
+- Fixed: the 2.5 L Dockstream (WF01) showed a Pump switch that stayed unknown and did nothing (issue #50, reported by t3rr0rz0n3). That model reports no pump control, so the switch is now left out, in the app and in Home Assistant
+- Settings: the Save buttons are smaller, the Saved tick is now readable, and changing the language takes effect right away instead of after a page refresh
+- New: German translation (contributed by mkshb, PR #49). Pick it under Settings > Language
+- Luma (early beta): tested by mkshb on a real Luma without the cloud, and it works. Fixed: pulling the waste bin out could also raise Waste Bin Full, and since that alert goes out once a day, it could hold back a real one (contributed by mkshb, PR #47)
+- Luma: Cat Nearby in Home Assistant now waits 5 seconds before switching off, since the Luma flickers it several times a second, and the setup notes now say to make the router change before Auto Setup (suggested by mkshb)
+- Docker without Home Assistant: opening the web UI no longer logs connection errors to Home Assistant, and adding a device logs a hint to add its login to your broker instead of an error (contributed by mkshb, PR #48)
+
 ## 2026.12.4
 - Fountain cards now show the flow mode: Continuous, Intermittent or Smart (on wider screens; phones hide the extra card stats as before)
 - Fixed: choosing Intermittent flow on the Dockstream 2 did nothing; the fountain only applies the flow mode when its on and off minutes are sent with it (issue #42, contributed by Molier, PR #43)

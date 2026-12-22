@@ -42,7 +42,7 @@ function _lumaLitter(d) {
 function lumaAlerts(d, notif) {
   const days = filterDaysRemaining(d);
   return [
-    ["waste_full", d.rubbishFullState === true],
+    ["waste_full", d.rubbishFullState === true && d.rubbishInplaceState !== false],
     ["waste_missing", d.rubbishInplaceState === false],
     ["litter_low", d.luma_low_litter === true],
     ["litter_fault", d.luma_fault === true],
