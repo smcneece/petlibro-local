@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-VERSION = "2026.12.5"
+VERSION = "2026.12.6"
 
 # Deployment mode (PR #21, MikeFez). As a Home Assistant add-on the Supervisor
 # injects SUPERVISOR_TOKEN and ingress fronts the UI. A standalone Docker container

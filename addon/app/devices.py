@@ -2071,7 +2071,7 @@ async def _handle_ha_command(serial: str, topic: str, payload: str):
     if "_light_schedule_enabled" in cmd:
         await handle_ha_command(serial, cmd)
         return
-    if await _fountain_maint_command(serial, cmd):
+    if await _maint_command(serial, cmd):
         return
     if cmd.get("_feed_now"):
         portions = _feed_now_portions(serial)
@@ -2137,15 +2137,22 @@ async def _handle_ha_command(serial: str, topic: str, payload: str):
         _LOGGER.debug("HA command %s... keys=%s", serial[:6], list(cmd.keys()))
 
 
-async def _fountain_maint_command(serial: str, cmd: dict) -> bool:
-    """Home Assistant's Mark Cleaned, Reset Filter and Filter Life (issue #22), the
-    same as the Maintenance tab buttons. True when cmd was one of these."""
+async def _maint_command(serial: str, cmd: dict) -> bool:
+    """Home Assistant's Mark Cleaned, Reset Filter and Filter Life (issue #22) and the
+    feeders' maintenance buttons (issue #51), the same as the Maintenance tab
+    buttons. True when cmd was one of these."""
     import time as _time
     import storage as _storage
     cfg = _storage.get_devices().get(serial, {})
     if cmd.get("_mark_cleaned"):
         _storage.save_device(serial, {"last_cleaned_ts": int(_time.time() * 1000)})
         _LOGGER.info("Fountain %s... marked cleaned", serial[:6])
+    elif "_feeder_maint" in cmd:
+        field = ha_mqtt.FEEDER_MAINT_FIELDS.get(cmd["_feeder_maint"])
+        if field is None or _devices.get(serial, (None, ""))[1] not in ha_mqtt.FEEDER_MAINT_TYPES:
+            return True
+        _storage.save_device(serial, {field: int(_time.time() * 1000)})
+        _LOGGER.info("Feeder %s... maintenance recorded: %s", serial[:6], cmd["_feeder_maint"])
     elif "_light_time" in cmd:
         # One end of the light schedule from Home Assistant. With both ends known it
         # is sent like the Overview tab's Apply; otherwise just remembered.
@@ -2196,7 +2203,7 @@ async def handle_ha_command(serial: str, cmd: dict):
     dict of extra details for the Polar feeder, otherwise nothing."""
     if _devices.get(serial, (None, ""))[1] == "polar":
         return await _run_polar_command(serial, cmd)
-    if await _fountain_maint_command(serial, cmd):
+    if await _maint_command(serial, cmd):
         return
     if cmd.get("_feed_now"):
         portions = _feed_now_portions(serial)

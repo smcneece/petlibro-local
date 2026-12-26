@@ -357,7 +357,7 @@ function buildControlsTab(device) {
     <select class="form-select" id="ctrl-water-type">
       <option value="0" ${waterType === 0 ? "selected" : ""}>${t("overview.flow_continuous")}</option>
       <option value="1" ${waterType === 1 ? "selected" : ""}>${t("overview.flow_intermittent")}</option>
-      <option value="2" ${waterType === 2 ? "selected" : ""}>${t("overview.flow_smart")}</option>
+      ${device.device_type === "dockstream2_cordless" || waterType === 2 ? `<option value="2" ${waterType === 2 ? "selected" : ""}>${t("overview.flow_smart")}</option>` : ""}
     </select>
   </div>
   <div id="intermittent-settings" style="${waterType === 1 ? "" : "display:none"}">
