@@ -594,7 +594,7 @@
   "weight.lbs": "Gewicht (lbs)",
   "settings.save_failed": "Speichern fehlgeschlagen: {error}",
   "pet.save_failed": "Haustier konnte nicht gespeichert werden: {error}",
-  "luma.beta_notice": "Frühe Beta, nur Statusanzeige. Bisher hat das noch niemand an einer echten Luma getestet. Petlibro Local startet, stoppt oder ändert nie etwas an deiner Katzentoilette; nutze dafür ihre Tasten oder die Petlibro-App.",
+  "luma.beta_notice": "Frühe Beta, nur Statusanzeige. Bisher wurde das nur an einer einzigen Luma getestet. Petlibro Local startet, stoppt oder ändert nie etwas an deiner Katzentoilette; nutze dafür ihre Tasten oder die Petlibro-App.",
   "luma.activity": "Aktivität",
   "luma.activity_idle": "Bereit",
   "luma.activity_cleaning": "Reinigt",

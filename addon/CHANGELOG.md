@@ -2,6 +2,11 @@
 
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
+## 2026.12.6
+- New in Home Assistant for the One RFID and Granary feeders: Food Refilled, Desiccant Replaced, Bowl Cleaned and Housing Cleaned buttons, which do the same as the ones on the Maintenance tab, and days remaining for the food refill, bowl and housing next to the desiccant one (issue #51, requested by Tp-danny)
+- Fixed: every fountain offered the Smart flow mode, but that is the sensor mode of the Dockstream 2 Cordless. The other fountains now only offer Continuous and Intermittent, in the app and in Home Assistant (issue #50, reported by t3rr0rz0n3)
+- Luma: the beta notice and docs now say it has been tested on one real Luma
+
 ## 2026.12.5
 - Fixed: the 2.5 L Dockstream (WF01) showed a Pump switch that stayed unknown and did nothing (issue #50, reported by t3rr0rz0n3). That model reports no pump control, so the switch is now left out, in the app and in Home Assistant
 - Settings: the Save buttons are smaller, the Saved tick is now readable, and changing the language takes effect right away instead of after a page refresh

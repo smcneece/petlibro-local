@@ -594,7 +594,7 @@
   "weight.lbs": "Weight (lbs)",
   "settings.save_failed": "Failed to save: {error}",
   "pet.save_failed": "Failed to save pet: {error}",
-  "luma.beta_notice": "Early beta, status only. Nobody has tested this on a real Luma yet. Petlibro Local never starts, stops or changes anything on your litter box; use its buttons or the Petlibro app for that.",
+  "luma.beta_notice": "Early beta, status only. It has only been tested on one Luma so far. Petlibro Local never starts, stops or changes anything on your litter box; use its buttons or the Petlibro app for that.",
   "luma.activity": "Activity",
   "luma.activity_idle": "Idle",
   "luma.activity_cleaning": "Cleaning",

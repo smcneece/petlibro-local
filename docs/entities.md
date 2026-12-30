@@ -40,7 +40,8 @@ Petlibro Local automatically publishes MQTT discovery messages so Home Assistant
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding. Goes to unknown when there is none (schedules paused, or every plan disabled or deleted) |
 | Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
 | Schedule *time* Skip Next | Switch | One per feeding plan. On skips that plan's next feeding and Off undoes the skip, like its Skip and Undo buttons in the Schedule tab. It turns itself off once the skipped feeding's day has passed. Turning it on again while it's already on changes nothing, so it can't skip two meals |
-| Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
+| Food Refill / Desiccant / Bowl Cleaning / Housing Cleaning Days Remaining | Sensor (diagnostic) | Days until each job is due, 0 once it is due. Empty until the job has been recorded once |
+| Food Refilled / Desiccant Replaced / Bowl Cleaned / Housing Cleaned | Button | Records the job as done now, like its button on the Maintenance tab |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |
 | Desiccant Due | Binary Sensor | On when desiccant replacement is due, the same moment the app's reminder starts |
@@ -98,7 +99,8 @@ Status only, there is nothing to control. See [Luma](luma.md).
 | Next Meal | Sensor (diagnostic) | Timestamp of the next enabled scheduled feeding |
 | Schedule *time* Enabled | Switch | One per feeding plan, named after its time (and days, unless it runs daily), e.g. Schedule 7:30 AM Enabled. Turns that plan on or off, like the toggle in the Schedule tab. Attributes: local time, days, portions, whether it's skipped and until when, and its next feeding |
 | Schedule *time* Skip Next | Switch | One per feeding plan. On skips that plan's next feeding and Off undoes the skip, like its Skip and Undo buttons in the Schedule tab. It turns itself off once the skipped feeding's day has passed. Turning it on again while it's already on changes nothing, so it can't skip two meals |
-| Desiccant Days Remaining | Sensor (diagnostic) | Days until desiccant replacement is due |
+| Food Refill / Desiccant / Bowl Cleaning / Housing Cleaning Days Remaining | Sensor (diagnostic) | Days until each job is due, 0 once it is due. Empty until the job has been recorded once |
+| Food Refilled / Desiccant Replaced / Bowl Cleaned / Housing Cleaned | Button | Records the job as done now, like its button on the Maintenance tab |
 | Low Food | Binary Sensor | On when the hopper sensor reports low or empty. That sensor isn't always reliable, so Food Refill Due is a calendar-based backup |
 | Food Refill Due | Binary Sensor | On when the food tank hasn't been marked refilled within the refill interval |
 | Desiccant Due | Binary Sensor | On when desiccant replacement is due, the same moment the app's reminder starts |
@@ -147,7 +149,7 @@ The binary sensors above are the feeder's alert conditions (`device_class: probl
 | Filter Life | Number (config) | How many days a filter lasts, 1 to 365 |
 | Light Schedule | Switch | Turns the light schedule on or off, like the Light Schedule toggle on the Overview tab |
 | Light On Time / Light Off Time | Text (config) | The light schedule's times, as HH:MM in 24-hour local time (Home Assistant's MQTT integration has no time entity). A change is sent once both times are set |
-| Flow Mode | Select (config) | Continuous, Intermittent or Smart, like Flow Mode on the Overview tab |
+| Flow Mode | Select (config) | Continuous or Intermittent, like Flow Mode on the Overview tab. The Cordless model also has Smart, its sensor mode |
 | Intermittent On Duration / Off Interval | Number (config) | Minutes the pump runs and pauses in Intermittent mode (1 to 60 and 1 to 120) |
 | Last Drink By | Sensor | The pet whose tag was read during the last drink (Dockstream RFID Smart Fountain only) |
 

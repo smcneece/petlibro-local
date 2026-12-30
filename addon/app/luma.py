@@ -1,6 +1,6 @@
 """Luma Smart Litter Box (PLLB001) -- EARLY BETA, status only.
 
-Nobody has run this on a real Luma yet. It rests on mkshb's protocol notes and captures
+Tested on one real Luma by mkshb (2026-12-20). It rests on mkshb's protocol notes and captures
 (firmware 1.0.21): https://github.com/mkshb/petlibro-mqtt (MIT), and follows the same
 rules for operations and visits. Pure Python: messages in, state and visits out.
 

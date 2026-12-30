@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md).
 
-> ⚠️ **Early beta, status only.** I don't own a Luma, and nobody has run this on a real one yet. It's built from [mkshb](https://github.com/mkshb)'s protocol notes and captures (firmware 1.0.21). If you try it, please tell me in [issue #20](https://github.com/smcneece/petlibro-local/issues/20) what works and what doesn't.
+> ⚠️ **Early beta, status only.** I don't own a Luma. It's built from [mkshb](https://github.com/mkshb)'s protocol notes and captures, and mkshb tested it on one (firmware 1.0.21) without the cloud: status, a visit with a test cat and a cleaning all showed up. Real cats, a full waste bin and faults haven't been tested yet. If you try it, please tell me in [issue #20](https://github.com/smcneece/petlibro-local/issues/20) what works and what doesn't.
 
 **You may want mkshb's integration instead.** [petlibro-mqtt](https://github.com/mkshb/petlibro-mqtt) is a Home Assistant integration made for the Luma by someone who owns one. It also has controls, the camera, recordings of visits, and a relay that keeps the Petlibro app working. The Luma support here is for people who want a basic view of it next to their feeders and fountains.
 

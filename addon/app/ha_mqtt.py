@@ -188,8 +188,17 @@ def feed_result(data: dict, now: float) -> dict:
         "plan_id": data.get("planId"),
         "time": datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc).isoformat(),
     }
-# Fountain useWaterType, the same three choices as the Overview tab
+# Fountain useWaterType, the same choices as the Overview tab
 FLOW_MODES = {0: "Continuous", 1: "Intermittent", 2: "Smart"}
+
+
+def flow_mode_options(device_type: str, state: dict) -> list[str]:
+    """Smart is the Cordless's radar mode, so the other fountains don't offer it
+    (issue #50). One already set to it keeps it listed, so its state stays valid."""
+    return [label for n, label in FLOW_MODES.items()
+            if n != 2 or device_type == "dockstream2_cordless" or state.get("useWaterType") == 2]
+
+
 FLOW_LIMITS = {"useWaterDuration": 60, "useWaterInterval": 120}
 _HHMM = __import__("re").compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
@@ -208,6 +217,37 @@ def cleaning_days_left(cfg: dict, now: float | None = None):
     now = time.time() if now is None else now
     interval = cfg.get("cleaning_interval_days", 30)
     return math.ceil((last / 1000 + interval * 86400 - now) / 86400)
+
+
+# Feeder maintenance jobs in Home Assistant (issue #51), the same as the record
+# buttons on the Maintenance tab:
+# button key, button name, saved date, days sensor key, sensor name, interval, default days, icon
+FEEDER_MAINT_TYPES = ("one_rfid", "granary")
+FEEDER_MAINT = (
+    ("food_refilled", "Food Refilled", "last_food_refill_ts",
+     "food_refill_days", "Food Refill Days Remaining", "food_refill_interval_days", 14, "mdi:silo-outline"),
+    ("desiccant_replaced", "Desiccant Replaced", "last_desiccant_ts",
+     "desiccant_days", "Desiccant Days Remaining", "desiccant_life_days", 14, "mdi:air-filter"),
+    ("bowl_cleaned", "Bowl Cleaned", "last_bowl_cleaned_ts",
+     "bowl_days", "Bowl Cleaning Days Remaining", "bowl_cleaning_interval_days", 7, "mdi:bowl-outline"),
+    ("housing_cleaned", "Housing Cleaned", "last_housing_cleaned_ts",
+     "housing_days", "Housing Cleaning Days Remaining", "housing_cleaning_interval_days", 30, "mdi:spray-bottle"),
+)
+FEEDER_MAINT_FIELDS = {row[0]: row[2] for row in FEEDER_MAINT}
+
+
+def feeder_maint_days(cfg: dict, now: float | None = None) -> dict:
+    """Days left per sensor key, rounded up and never below 0. A job that was never
+    recorded is left out, so its sensor stays empty."""
+    now = time.time() if now is None else now
+    out = {}
+    for _, _, field, key, _, interval_field, default, _ in FEEDER_MAINT:
+        last = cfg.get(field)
+        if not isinstance(last, (int, float)) or isinstance(last, bool) or not last:
+            continue
+        interval = cfg.get(interval_field, default)
+        out[key] = max(0, math.ceil(interval - (now - last / 1000) / 86400))
+    return out
 
 
 # Most portions one Feed Now may ask for, by device type (the web UI uses the same:
@@ -490,7 +530,7 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
             "name":            "Flow Mode",
             "state_topic":     state_topic(serial, "flow_mode"),
             "command_topic":   cmd_topic(serial, "flow_mode"),
-            "options":         list(FLOW_MODES.values()),
+            "options":         flow_mode_options(device_type, state),
             "entity_category": "config",
             "icon":            "mdi:water-sync",
         })))
@@ -553,15 +593,6 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
             "state_topic":  state_topic(serial, "next_meal"),
             "device_class": "timestamp",
             "icon":         "mdi:clock-outline",
-        })))
-
-        entities.append(("sensor", "desiccant_days", _e(serial, "desiccant_days", b, {
-            "name":                "Desiccant Days Remaining",
-            "state_topic":         state_topic(serial, "desiccant_days"),
-            "unit_of_measurement": "d",
-            "device_class":        "duration",
-            "state_class":         "measurement",
-            "entity_category":     "diagnostic",
         })))
 
         entities.append(("binary_sensor", "door", _e(serial, "door", b, {
@@ -751,15 +782,6 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
             "icon":         "mdi:clock-outline",
         })))
 
-        entities.append(("sensor", "desiccant_days", _e(serial, "desiccant_days", b, {
-            "name":                "Desiccant Days Remaining",
-            "state_topic":         state_topic(serial, "desiccant_days"),
-            "unit_of_measurement": "d",
-            "device_class":        "duration",
-            "state_class":         "measurement",
-            "entity_category":     "diagnostic",
-        })))
-
         entities.append(("button", "feed_now", _e(serial, "feed_now", b, {
             "name":           "Feed Now",
             "command_topic":  cmd_topic(serial, "feed_now"),
@@ -854,7 +876,22 @@ def _entity_configs(serial: str, cfg: dict, state: dict, extra_icon_names: list[
                 "payload_off":  "OFF",
                 "icon":         icon,
             })))
-    if device_type in ("one_rfid", "granary"):
+    if device_type in FEEDER_MAINT_TYPES:
+        for button, button_name, _, days_key, days_name, _, _, icon in FEEDER_MAINT:
+            entities.append(("button", button, _e(serial, button, b, {
+                "name":          button_name,
+                "command_topic": cmd_topic(serial, button),
+                "payload_press": "PRESS",
+                "icon":          icon,
+            })))
+            entities.append(("sensor", days_key, _e(serial, days_key, b, {
+                "name":                days_name,
+                "state_topic":         state_topic(serial, days_key),
+                "unit_of_measurement": "d",
+                "device_class":        "duration",
+                "state_class":         "measurement",
+                "entity_category":     "diagnostic",
+            })))
         # issue #24: how the last dispense went, from the feeder's own GRAIN_END
         entities.append(("sensor", "last_feed_result", _e(serial, "last_feed_result", b, {
             "name":                  "Last Feed Result",
@@ -1159,6 +1196,8 @@ def get_command_topics(serial: str, device_type: str) -> list[str]:
         topics.append(cmd_topic(serial, "volume"))
         topics.append(cmd_topic(serial, "light"))
         topics.append(cmd_topic(serial, "buttons_lock"))
+    if device_type in FEEDER_MAINT_TYPES:
+        topics.extend(cmd_topic(serial, key) for key in FEEDER_MAINT_FIELDS)
     return topics
 
 
@@ -1515,14 +1554,6 @@ async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list
             # Assistant's MQTT sensor resets to unknown on the payload "None".
             await client.publish(state_topic(serial, "next_meal"), next_ts or "None", retain=True)
 
-        last_desiccant = cfg.get("last_desiccant_ts")
-        if last_desiccant:
-            life_days = cfg.get("desiccant_life_days", 14)
-            last_desiccant_secs = last_desiccant / 1000  # stored as ms from JS Date.now()
-            elapsed = (time.time() - last_desiccant_secs) / 86400
-            days = max(0, math.ceil(life_days - elapsed))
-            await client.publish(state_topic(serial, "desiccant_days"), str(days), retain=True)
-
         if "barnDoorState" in state:
             val = "ON" if state["barnDoorState"] else "OFF"
             await client.publish(state_topic(serial, "door"), val, retain=True)
@@ -1640,14 +1671,6 @@ async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list
             # Assistant's MQTT sensor resets to unknown on the payload "None".
             await client.publish(state_topic(serial, "next_meal"), next_ts or "None", retain=True)
 
-        last_desiccant = cfg.get("last_desiccant_ts")
-        if last_desiccant:
-            life_days = cfg.get("desiccant_life_days", 14)
-            last_desiccant_secs = last_desiccant / 1000
-            elapsed = (time.time() - last_desiccant_secs) / 86400
-            days = max(0, math.ceil(life_days - elapsed))
-            await client.publish(state_topic(serial, "desiccant_days"), str(days), retain=True)
-
         if "volume" in state:
             await client.publish(state_topic(serial, "volume"), str(state["volume"]), retain=True)
         await client.publish(state_topic(serial, "feed_portions"), str(feed_portions(cfg)), retain=True)
@@ -1662,6 +1685,10 @@ async def publish_state(client, serial: str, cfg: dict, state: dict, plans: list
         if "disableHardwareButton" in state:
             val = "ON" if state["disableHardwareButton"] else "OFF"
             await client.publish(state_topic(serial, "buttons_lock"), val, retain=True)
+
+    if device_type in FEEDER_MAINT_TYPES:
+        for key, days in feeder_maint_days(cfg).items():
+            await client.publish(state_topic(serial, key), str(days), retain=True)
 
     if device_type in ("one_rfid", "granary") and isinstance(state.get("_last_feed_result"), dict):
         r = state["_last_feed_result"]
@@ -1721,6 +1748,8 @@ def parse_command(topic: str, payload: str, device_type: str = "") -> dict | Non
         return {"waterStopSwitch": 0 if payload == "ON" else 1}
     if key == "mark_cleaned":
         return {"_mark_cleaned": True}
+    if key in FEEDER_MAINT_FIELDS:
+        return {"_feeder_maint": key} if device_type in FEEDER_MAINT_TYPES else None
     if key == "light_schedule":
         return {"_light_schedule_enabled": payload == "ON"}
     if key in ("light_on_time", "light_off_time"):
@@ -1728,7 +1757,9 @@ def parse_command(topic: str, payload: str, device_type: str = "") -> dict | Non
         return {"_light_time": {"which": "start" if key == "light_on_time" else "end", "value": text}} if _HHMM.match(text) else None
     if key == "flow_mode":
         mode = next((n for n, label in FLOW_MODES.items() if label == payload), None)
-        return None if mode is None else {"useWaterType": mode}
+        if mode is None or (mode == 2 and device_type != "dockstream2_cordless"):
+            return None
+        return {"useWaterType": mode}
     if key in ("flow_on_minutes", "flow_off_minutes"):
         field = "useWaterDuration" if key == "flow_on_minutes" else "useWaterInterval"
         try:
