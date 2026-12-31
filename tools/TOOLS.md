@@ -28,16 +28,25 @@ with Manual Setup.
 
     python3 wifi_setup.py --broker <your Home Assistant's IP address> --learn
 
-Tested on a Dockstream RFID Smart Fountain (PLWF305, firmware 1.0.21). Other models may work
-differently or not at all. If you reset a feeder, write down its feeding plans first, in case the
-reset clears them, and have another way to feed your pet ready.
+With `--bluetooth` there is no hotspot to join, so your computer stays on its normal Wi-Fi. The script
+finds the device in setup mode and sends it the same details over Bluetooth:
 
-Requires Python 3.9+, no extra packages, and a computer with Wi-Fi.
+    pip install bleak
+    python3 wifi_setup.py --broker <your Home Assistant's IP address> --bluetooth --learn
 
-> **Security:** the device's hotspot has no password and the setup message is not encrypted, so someone
-> nearby could read your Wi-Fi password while it is sent. The Petlibro app has the same weakness. The
-> script asks for the password, doesn't show it and never saves it. `--learn` shows the device's MQTT
-> login on screen, so do not post that output publicly.
+Tested both ways on a Dockstream RFID Smart Fountain (PLWF305, firmware 1.0.21). Other models may work
+differently or not at all. If you try one, please say in
+[issue #52](https://github.com/smcneece/petlibro-local/issues/52) which model it is and how it went. If
+you reset a feeder, write down its feeding plans first, in case the reset clears them, and have another
+way to feed your pet ready.
+
+Requires Python 3.9+, no extra packages, and a computer with Wi-Fi. Only `--bluetooth` needs more: a
+computer with Bluetooth, and the bleak package.
+
+> **Security:** the device's hotspot has no password and the setup message is not encrypted, and neither
+> is Bluetooth here. So someone nearby could read your Wi-Fi password while it is sent. The Petlibro app
+> has the same weakness. The script asks for the password, doesn't show it and never saves it. `--learn`
+> shows the device's MQTT login on screen, so do not post that output publicly.
 
 ---
 
