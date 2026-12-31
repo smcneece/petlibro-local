@@ -228,6 +228,7 @@ def configure(host: str, port: int, user: str, password: str):
 # ── Device registration ────────────────────────────────────────────────────
 
 def register_device(serial: str, model: str, device_type: str):
+    changed = _devices.get(serial) != (model, device_type)
     _devices[serial] = (model, device_type)
     try:
         import storage as _storage
@@ -246,7 +247,9 @@ def register_device(serial: str, model: str, device_type: str):
     except Exception:
         pass
     _LOGGER.info("Registered device %s... (%s)", serial[:6], device_type)
-    if _reconnect_event:
+    # Saving a setting comes through here too, but only a new device (or type) needs
+    # other subscriptions.
+    if changed and _reconnect_event:
         _reconnect_event.set()
 
 
@@ -1330,6 +1333,8 @@ async def republish_ha_discovery(serial: str):
     """Republish HA discovery + state after a device settings change (name, room, etc.)."""
     if _client_ref is None or serial not in _devices:
         return
+    if _reconnect_event and _reconnect_event.is_set():
+        return   # about to reconnect, which publishes everything
     try:
         import storage as _storage
         cfg   = _storage.get_devices().get(serial, {})
@@ -1438,6 +1443,8 @@ async def publish_ha_pets():
     global _pet_publish_day
     if _client_ref is None:
         return
+    if _reconnect_event and _reconnect_event.is_set():
+        return   # about to reconnect, which publishes everything
     import datetime as _dt
     import storage as _storage
     async with _pet_publish_lock:
@@ -3818,6 +3825,30 @@ async def _offline_watchdog():
 
 # ── MQTT loop ──────────────────────────────────────────────────────────────
 
+async def _messages_until_reconnect(client):
+    """The broker's messages, until a device is added or removed and this app has to
+    subscribe again. Ends right then, after handing out what has already arrived. It
+    used to end when the next message came in, and that message was lost: a drink, or
+    a Feed Now press from Home Assistant."""
+    messages = client.messages
+    stop = asyncio.ensure_future(_reconnect_event.wait())
+    waiting = None
+    try:
+        while not stop.done() or len(messages):
+            waiting = asyncio.ensure_future(anext(messages))
+            await asyncio.wait({waiting, stop}, return_when=asyncio.FIRST_COMPLETED)
+            if stop.done():
+                await asyncio.wait({waiting}, timeout=0.1)   # one may be arriving right now
+            if waiting.done():
+                yield waiting.result()   # raises if the connection broke
+            else:
+                waiting.cancel()
+    finally:
+        stop.cancel()
+        if waiting:
+            waiting.cancel()
+
+
 async def _mqtt_loop():
     global _client_ref
     while True:
@@ -3887,10 +3918,7 @@ async def _mqtt_loop():
                 _pet_published.clear()
                 await publish_ha_pets()
 
-                async for message in client.messages:
-                    if _reconnect_event and _reconnect_event.is_set():
-                        planned_reconnect = True
-                        break
+                async for message in _messages_until_reconnect(client):
                     topic_str   = str(message.topic)
                     payload_str = message.payload.decode("utf-8", errors="replace")
                     parts       = topic_str.split("/")
@@ -3942,6 +3970,7 @@ async def _mqtt_loop():
                                 "Unrecognized dl/ device seen: serial=%s... model=%s (not configured in this app) — captured for diagnostics",
                                 serial[:8], parts[1],
                             )
+                planned_reconnect = True
 
         except aiomqtt.MqttError as e:
             _LOGGER.warning("MQTT connection lost: %s — retrying in 10s", e)
