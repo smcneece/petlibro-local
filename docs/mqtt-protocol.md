@@ -7,8 +7,8 @@ How to read it: **observed** means I saw it in a capture of the real cloud or on
 ## Connection
 
 - Plain MQTT on port 1883, MQTT 3.1.1, with a username and password. The client id is the device's serial number, which is how the device is identified.
-- Two fountains of the same model use the same username and password (observed). I have not shown whether that holds across owners or other models. Treat the login as weak and keep devices on a trusted network.
-- The device connects to `mqtt.us.petlibro.com`. Petlibro Local points that name at your own broker with a DNS override; see [Networking](networking.md). A device set up [over its own hotspot](#setting-up-a-device-without-the-petlibro-app) uses the broker it was given there.
+- Two fountains of the same model use the same username and password (observed). I have not shown whether that holds across owners or other models. Treat the login as weak and keep devices on a trusted network. The [open setup port](#the-setup-port-stays-open) is another reason to.
+- The device connects to `mqtt.us.petlibro.com`. Petlibro Local points that name at your own broker with a DNS override; see [Networking](networking.md). A device set up [without the Petlibro app](#setting-up-a-device-without-the-petlibro-app) uses the broker it was given there.
 
 ## Topics
 
@@ -65,7 +65,7 @@ The real cloud also echoes `ATTR_PUSH_EVENT` and `GET_FEEDING_PLAN_EVENT` (obser
  "hardwareVersion":"1.0.0","softwareVersion":"1.0.21","ts":..}
 ```
 
-`memberId` is the owner's Petlibro account number, or whatever number the device was set up with. Answer on `system/sub` with `{"cmd":"BINDING","msgId":"<same>","code":0}`. The fountain then asked for the time and carried on. Without an answer it disconnected after 20 seconds and went back to setup mode. It did not send `BINDING` again after a restart or a dropped connection. Petlibro Local answers it for devices that have been added to the app, except the Luma, which is status only.
+`memberId` is the owner's Petlibro account number, or whatever number the device was set up with. `type` was 2 after a setup over the hotspot and 1 after one over Bluetooth. Answer on `system/sub` with `{"cmd":"BINDING","msgId":"<same>","code":0}`. The fountain then asked for the time and carried on. Without an answer it disconnected after 20 seconds and went back to setup mode. It did not send `BINDING` again after a restart or a dropped connection. Petlibro Local answers it for devices that have been added to the app, except the Luma, which is status only.
 
 **`NTP`** (observed): the device sends `{"cmd":"NTP","ts":<its clock>}` and the answer on `ntp/sub` is
 
@@ -183,7 +183,7 @@ Petlibro Local has basic support (one owner's capture, nothing else tested), so 
 
 Observed on one Dockstream RFID fountain (PLWF305, firmware 1.0.21): recorded from the Petlibro app, then repeated without the app, an account or the cloud (issue #52). Other models are untested.
 
-1. Holding Reset for 6 seconds puts the fountain in setup mode. It opens a Wi-Fi hotspot named `PL-WF305-` plus four characters, with no password. Its own address there is `192.168.1.1`.
+1. Holding Reset for 6 seconds puts the fountain in setup mode. If it's connected to a broker, it first sends `{"cmd":"RESET","msgId":"..","ts":..}` on `system/post`. It opens a Wi-Fi hotspot named `PL-WF305-` plus four characters, with no password. Its own address there is `192.168.1.1`.
 2. Send it one UDP packet on port 17484:
 
    | Bytes | Meaning |
@@ -201,7 +201,25 @@ Observed on one Dockstream RFID fountain (PLWF305, firmware 1.0.21): recorded fr
 - The MQTT login is not in the packet, and it stayed the same when the fountain was reset, so it appears to be set at the factory (inferred).
 - **Neither the hotspot nor the packet is encrypted**, so someone nearby could read the Wi-Fi password while it is sent. The Petlibro app has the same weakness.
 
-Related: [tannerln7/Petlibro-Home-Assistant](https://github.com/tannerln7/Petlibro-Home-Assistant) uses the same kind of packet with command `02`, which carries only the broker and the account number, to change the broker of a PLAF203 that is already on Wi-Fi (reported). [threethan's fork](https://github.com/threethan/petlibro-local-camera) sets up a PLAF203 over Bluetooth with command `01` for the Wi-Fi details and `02` for the broker (reported).
+### Over Bluetooth
+
+Observed on the same fountain. In setup mode it also advertises over Bluetooth Low Energy as `PLWF305`, with service `ffee` and its MAC address in the manufacturer data. In normal use it wasn't visible. The packets are the ones above, but the Wi-Fi and the broker go separately:
+
+1. Connect and subscribe to `ffe2`, where the answers come. It needs no pairing.
+2. Write a packet with command `01` to `ffe1`, with two text fields: Wi-Fi name and Wi-Fi password. The answer had code `0` and came after 2 seconds. With a wrong password, the fountain tried for about 20 seconds and then answered `255` (inferred from the times in its log). It stayed in setup mode, so the packet could be sent again.
+3. Write one with command `02`, also with two text fields: broker as `host:port` and account number. The fountain connects to that broker and registers with `BINDING`, as above. The answer had code `1` and came after 3 seconds, just after it had registered.
+
+An answer is a packet too: `44 4c`, the command, `00 00 01`, the code (1 byte), `ff`. `ffe1` is short for `0000ffe1-0000-1000-8000-00805f9b34fb`, and so on. **This connection isn't encrypted either.**
+
+Once it's online, the fountain reports what went wrong before that in a `DEVICE_LOG_REPORT_EVENT` (observed). Every try with the wrong password was in there as `{"type":"WIFI_CONNECT_ERR","reason":202}` or `205`, and every try to reach a broker without Wi-Fi as `{"type":"MQTT_TLS_ERR","reason":32774}`. These match error codes of ESP-IDF, the software of the chip maker (inferred).
+
+[threethan's fork](https://github.com/threethan/petlibro-local-camera) sets up a PLAF203 the same way (reported). That model answers only when `ffe2` is read, can drop the connection while it joins the Wi-Fi, and may answer `255` even when it worked.
+
+### The setup port stays open
+
+UDP port 17484 stays open in normal use too (observed on the same fountain). The packet with command `03`, sent there without a reset, moved the fountain to another broker in 13 seconds. **So anyone on the same network can do that, without a password.** Keep these devices on a network you trust.
+
+Don't use it to switch a device over. The fountain connected to the new broker but didn't register there, and three more packets didn't bring it back. It took a reset and a new setup, and it isn't known why. A packet with command `02`, which carries only the broker and the account number, did nothing. On a PLAF203, [tannerln7/Petlibro-Home-Assistant](https://github.com/tannerln7/Petlibro-Home-Assistant) uses that one to change the broker (reported).
 
 Source: `addon/app/devices.py`, search `_answer_binding`.
 
