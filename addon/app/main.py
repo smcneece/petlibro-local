@@ -365,6 +365,9 @@ async def handle_api_device_add(request):
         device_type = device.get("device_type", "")
         if model:
             devices.register_device(serial, model, device_type)
+        if existing:   # added again: what changed has to reach Home Assistant, as after a save
+            asyncio.ensure_future(devices.republish_ha_discovery(serial))
+            devices.schedule_ha_pets_publish()
         if mqtt_user and mqtt_pass:
             if login_result == "added":
                 # Newly added — restart Mosquitto so it picks up the new credentials.
