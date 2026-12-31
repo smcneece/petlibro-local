@@ -719,7 +719,7 @@ function buildMaintenanceTab(device) {
     <label class="form-label">${t("maint.low_water_threshold", {unit: escHtml(lowWaterUnit)})}</label>
     <input class="form-input" id="maint-low-water" type="number" min="0" value="${lowWaterDisplay}">
   </div>
-${["dockstream", "dockstream2"].includes(device.device_type) ? `
+${["dockstream", "dockstream2", "dockstream_rfid"].includes(device.device_type) ? `
   <div class="tab-section-heading">${t("maint.empty_weight")}</div>
   <label class="form-label">${t("maint.empty_weight_label")}</label>
   <div style="display:flex;gap:8px;margin-bottom:8px">
@@ -1987,7 +1987,7 @@ function wireDeviceTabHandlers(tabName) {
         let now = null;
         try { now = (await api("GET", "/api/devices")).find(x => x.serial === d.serial); } catch {}
         const reading = now?.online ? now.currentWeight : null;
-        // Both measured containers weigh about 600 g; anything far off is a lifted or filled one
+        // The measured containers weigh 600 to 711 g; anything far off is a lifted or filled one
         if (!(reading >= 400 && reading <= 900)) {
           alert(t("maint.empty_weight_unlikely", {grams: reading ?? "-"}));
           return;

@@ -11,7 +11,7 @@ Keep your Petlibro fountains and feeders running entirely on your local network.
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/smcneece/petlibro-local)](https://github.com/smcneece/petlibro-local/releases)
 [![GitHub](https://img.shields.io/github/license/smcneece/petlibro-local)](LICENSE)
 
-> **Before you start:** your device first has to be connected to your Wi-Fi with the official Petlibro app (that one-time setup needs the app and a Petlibro account). Once it's on your Wi-Fi, it can run 100% locally, with no cloud and no internet access at all.
+> **Before you start:** your device first has to be connected to your Wi-Fi with the official Petlibro app (that one-time setup needs the app and a Petlibro account). If you're comfortable with a command line, there is now also a [script that does it without the app](tools/TOOLS.md), tested so far on one Dockstream RFID fountain. Once it's on your Wi-Fi, it can run 100% locally, with no cloud and no internet access at all.
 
 > **Is your device on newer firmware than the ones I've tested?** I've seen One RFID feeders on firmware 3.0.77 and 3.0.72 (both hardware 5.0.0) and 2.0.47 (hardware 4.0.0), and Dockstream 2 fountains on 0.0.34 (hardware 1.0.0). The versions I know for other models are in the [device notes](docs/devices.md#firmware-versions-i-have-seen). If yours shows something different (it's at the top of the device's modal), please [open an issue](https://github.com/smcneece/petlibro-local/issues) and tell me the version. If you're comfortable testing it, also tell me whether the device still reboots when Mosquitto restarts (see [Restarting Mosquitto Reboots Your Devices](#restarting-mosquitto-reboots-your-devices)). Newer firmware may behave differently, and it helps me work out what to build next.
 
@@ -118,7 +118,7 @@ The One RFID and Granary feeders dispense through a fixed-volume scoop rather th
 
 ## Requirements
 
-- **The official Petlibro app, once**: to put a new device on your Wi-Fi in the first place. After that, nothing needs the app or the cloud.
+- **The official Petlibro app, once**: to put a new device on your Wi-Fi in the first place, or the [setup script](tools/TOOLS.md) instead (tested on one Dockstream RFID fountain only). After that, nothing needs the app or the cloud.
 - **Home Assistant OS** or **Home Assistant Supervised**: the Supervisor is required for app installation and the Supervisor API access the credential capture flow depends on.
 - **Mosquitto broker app** (`core_mosquitto`): must be installed and running before Petlibro Local is installed. The app manages Mosquitto logins and stops/starts Mosquitto during credential capture (which reboots your devices for a minute or two, see [Restarting Mosquitto Reboots Your Devices](#restarting-mosquitto-reboots-your-devices)).
 - **Local DNS override**: the hostname `mqtt.us.petlibro.com` must resolve to your Home Assistant IP on your local network. Pi-hole, AdGuard Home, and most router DNS overrides work. Without this, devices will continue connecting to the Petlibro cloud.
@@ -246,7 +246,7 @@ All configuration is in the Settings tab inside the app UI.
 | MQTT Port | Broker port. Default is 1883. |
 | MQTT Username | Username for the app's own broker connection. This should be a dedicated account, not a device account. |
 | MQTT Password | Password for the above account. |
-| Language | UI language. English is included. Translations welcomed! |
+| Language | UI language: English, German or French. More translations are welcome! |
 
 ---
 
@@ -302,6 +302,8 @@ Thanks also to [@Tp-danny](https://github.com/Tp-danny) for the Granary Smart Fe
 Thanks to [@mkshb](https://github.com/mkshb) for working out how the Luma Smart Litter Box talks and sharing notes and captures; the Luma support here is built on them. If you have a Luma, also look at their Home Assistant integration, [petlibro-mqtt](https://github.com/mkshb/petlibro-mqtt). Thanks too to [@CalvinChhour](https://github.com/CalvinChhour) and to a contributor who prefers to stay anonymous for the first Luma findings.
 
 Thanks to [@gabesipes](https://github.com/gabesipes) for the schedule switches in Home Assistant, larger meals on the One RFID, pet photos in Home Assistant and layout fixes, to [@maslygan](https://github.com/maslygan) for daylight saving handling, collar pairing without the Petlibro app and the clock threshold, and to [@Molier](https://github.com/Molier) for the Dockstream 2 flow mode and drink fixes.
+
+Thanks to [@adbsmith](https://github.com/adbsmith) for working out how to set up a device without the Petlibro app, for the setup script, and for the RFID fountain's empty container readings, and to [@mkshb](https://github.com/mkshb) and [@tlimbert](https://github.com/tlimbert) for the German and French translations.
 
 Thanks to Reddit user u/ski_infection for a detailed analysis of how the One RFID feeder reboots and keeps its clock, and for notes on its LED display protocol and time-sync messages, which shaped the clock handling and the LED animations.
 

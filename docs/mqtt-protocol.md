@@ -8,7 +8,7 @@ How to read it: **observed** means I saw it in a capture of the real cloud or on
 
 - Plain MQTT on port 1883, MQTT 3.1.1, with a username and password. The client id is the device's serial number, which is how the device is identified.
 - Two fountains of the same model use the same username and password (observed). I have not shown whether that holds across owners or other models. Treat the login as weak and keep devices on a trusted network.
-- The device connects to `mqtt.us.petlibro.com`. Petlibro Local points that name at your own broker with a DNS override; see [Networking](networking.md).
+- The device connects to `mqtt.us.petlibro.com`. Petlibro Local points that name at your own broker with a DNS override; see [Networking](networking.md). A device set up [over its own hotspot](#setting-up-a-device-without-the-petlibro-app) uses the broker it was given there.
 
 ## Topics
 
@@ -35,7 +35,8 @@ Each channel has two directions, `post` (the device sends) and `sub` (the cloud,
 | `event` | events and state pushes | the reply to an event |
 | `service` | the reply to a command | commands |
 | `ntp` | `NTP` time request | the time answer, `NTP_SYNC` |
-| `config`, `system`, `ota` | seen from some models | not used here |
+| `system` | `BINDING`, and the replies to the collar commands | the reply to `BINDING` |
+| `config`, `ota` | seen from some models | not used here |
 
 A message is a JSON object. The usual fields are `cmd` (the message type), `ts` (sender's time in milliseconds), `msgId` (a request and its reply carry the same one) and `code` (`0` means accepted). The cloud also adds a `linkId` to what it sends.
 
@@ -45,8 +46,9 @@ A device expects the cloud's part to be played. The minimum, per what Petlibro L
 
 1. **Answer `NTP`.** The device asks for the time on `ntp/post`; answer on `ntp/sub`. See below.
 2. **Acknowledge event posts that expect it.** For `DEVICE_START_EVENT` reply on `event/sub` with `{"cmd":"DEVICE_START_EVENT","ts":..,"msgId":"<same>","code":0}`. For `GRAIN_OUTPUT_EVENT` and `WET_GRAIN_OUTPUT_EVENT` do the same and include the `execStep` you received.
-3. **Never echo a `service/post` reply.** On the Polar, echoing a command reply made the device run the command again in an endless loop (observed). A good rule is to ignore any message that carries a `linkId`.
-4. **Ask for state.** Send `ATTR_GET_SERVICE` on `service/sub` after a device connects and every few minutes; the device answers with its attributes.
+3. **Answer `BINDING`.** A device sends it on `system/post` after it has been set up, and may give up without an answer. See below.
+4. **Never echo a `service/post` reply.** On the Polar, echoing a command reply made the device run the command again in an endless loop (observed). A good rule is to ignore any message that carries a `linkId`.
+5. **Ask for state.** Send `ATTR_GET_SERVICE` on `service/sub` after a device connects and every few minutes; the device answers with its attributes.
 
 The real cloud also echoes `ATTR_PUSH_EVENT` and `GET_FEEDING_PLAN_EVENT` (observed on a Polar). Petlibro Local does not echo `ATTR_PUSH_EVENT` for the feeders and fountains, and they work, so it may not be required there.
 
@@ -55,6 +57,15 @@ The real cloud also echoes `ATTR_PUSH_EVENT` and `GET_FEEDING_PLAN_EVENT` (obser
 **`HEARTBEAT`** (observed): about every 90 to 100 seconds on `heart/post`: `{"cmd":"HEARTBEAT","count":N,"rssi":-48,"wifiType":1,"ts":...}`. The Polar adds `temperature`. `count` restarts after a reboot. The `ts` is the device's own clock, so comparing it with real time shows how far the clock is off.
 
 **`DEVICE_START_EVENT`** (observed): sent on every connect or boot, on `event/post`: `success`, `pid` (the model), `hardwareVersion`, `softwareVersion`, and on some models `restartReason`, `mac` and `uuid`. Acknowledge it as above.
+
+**`BINDING`** (observed, RFID fountain firmware 1.0.21): the device registers itself on `system/post` the first time it connects after its Wi-Fi was set up:
+
+```json
+{"cmd":"BINDING","msgId":"..","memberId":1,"type":2,"pid":"PLWF305","mac":"..",
+ "hardwareVersion":"1.0.0","softwareVersion":"1.0.21","ts":..}
+```
+
+`memberId` is the owner's Petlibro account number, or whatever number the device was set up with. Answer on `system/sub` with `{"cmd":"BINDING","msgId":"<same>","code":0}`. The fountain then asked for the time and carried on. Without an answer it disconnected after 20 seconds and went back to setup mode. It did not send `BINDING` again after a restart or a dropped connection. Petlibro Local answers it for devices that have been added to the app, except the Luma, which is status only.
 
 **`NTP`** (observed): the device sends `{"cmd":"NTP","ts":<its clock>}` and the answer on `ntp/sub` is
 
@@ -128,7 +139,7 @@ Commands on `service/sub`, all `ATTR_SET_SERVICE` unless noted:
 | `filterLedSwitch`, `filterNextReplacementTimestamp` (ms) | Filter reminder light and due date. |
 | `{"cmd":"WEIGHT_CLR_SERVICE","threshold":550}` | Zero the scale. Replies use `code` values such as 3001, 3003 and 3007; I only have one example of each. |
 
-State the device reports: `currentWeight` (grams on the scale, **including the container**: an empty one read 620 on a PLWF106 and 599 on a PLWF105), `lowWater` (1100 from the cloud on a PLWF106, which appears to include the container; 500 on a PLWF105, which can only be water), `waterStopSwitch`, `lightSwitch`, `filterNextReplacementTimestamp`, `electricQuantity` (cordless only). The RFID fountain also sends `WEIGHT_CHANGE_EVENT` with the pet tags present and the amount of the drop.
+State the device reports: `currentWeight` (grams on the scale, **including the container**: an empty one read 620 on a PLWF106, 599 on a PLWF105 and 711 on a PLWF305), `lowWater` (1100 from the cloud on a PLWF106, which appears to include the container; 500 on a PLWF105, which can only be water), `waterStopSwitch`, `lightSwitch`, `filterNextReplacementTimestamp`, `electricQuantity` (cordless only). The RFID fountain also sends `WEIGHT_CHANGE_EVENT` with the pet tags present and the amount of the drop.
 
 **RFID fountain, newer firmware** (observed once, firmware 1.0.16): it never answers `ATTR_GET_SERVICE` and sends no `WEIGHT_CHANGE_EVENT`. Instead it sends `{"cmd":"WATER_CAP_EVENT","msgId":"..","content":[{"weightPercent":100,"weight":2384,"ts":...,"rfid":""}, ...]}` on `event/post` about every 15 seconds, with around 15 samples one second apart. `weight` is grams on the scale and `rfid` is empty unless a pet's tag is near the bowl. With the reservoir lifted off the weight reads 0 and `weightPercent` 10. A drink shows as samples carrying a tag, then a lower steady weight. It still accepts `ATTR_SET_SERVICE` (light on and off worked, with `code` 0 and an `ATTR_PUSH_EVENT`).
 
@@ -166,7 +177,33 @@ Source: `addon/app/devices.py`, search `_granary_settings_bundle` and `_PREFIX_W
 
 ## Camera feeders (PLAF203)
 
-Petlibro Local has basic support (one owner's capture, nothing else tested), so I can't vouch for most of this. The model is also documented by [rgnv/haos-petlibro-local](https://github.com/rgnv/haos-petlibro-local) and [tannerln7/Petlibro-Home-Assistant](https://github.com/tannerln7/Petlibro-Home-Assistant). One detail from rgnv matters if you build your own server: newer firmware (3.1.49 and later) is reported to wait for a reply to its `BINDING` message, sent on `system/post`, before it sends `DEVICE_START_EVENT`. The reply is `{"cmd":"BINDING","msgId":"<same>","code":0}` on `system/sub`. The video is not carried over MQTT; it uses a separate peer-to-peer connection.
+Petlibro Local has basic support (one owner's capture, nothing else tested), so I can't vouch for most of this. The model is also documented by [rgnv/haos-petlibro-local](https://github.com/rgnv/haos-petlibro-local) and [tannerln7/Petlibro-Home-Assistant](https://github.com/tannerln7/Petlibro-Home-Assistant). One detail from rgnv matters if you build your own server: newer firmware (3.1.49 and later) is reported to wait for a reply to its `BINDING` message, sent on `system/post`, before it sends `DEVICE_START_EVENT`. The reply is `{"cmd":"BINDING","msgId":"<same>","code":0}` on `system/sub`, which Petlibro Local sends. The video is not carried over MQTT; it uses a separate peer-to-peer connection.
+
+## Setting up a device without the Petlibro app
+
+Observed on one Dockstream RFID fountain (PLWF305, firmware 1.0.21): recorded from the Petlibro app, then repeated without the app, an account or the cloud (issue #52). Other models are untested.
+
+1. Holding Reset for 6 seconds puts the fountain in setup mode. It opens a Wi-Fi hotspot named `PL-WF305-` plus four characters, with no password. Its own address there is `192.168.1.1`.
+2. Send it one UDP packet on port 17484:
+
+   | Bytes | Meaning |
+   |-------|---------|
+   | `44 4c` | "DL" |
+   | `03` | Set Wi-Fi and broker |
+   | `00 00` | Always zero in the recordings |
+   | 1 byte | Length of the next part, in bytes |
+   | four text fields, each with its length (1 byte) in front | Wi-Fi name, Wi-Fi password, broker as `host:port`, account number |
+   | `ff` | End |
+
+3. The fountain sends no reply. It closes the hotspot at once, joins the Wi-Fi, connects to that broker and registers with [`BINDING`](#messages-every-device-uses).
+
+- The broker can be an IP address, so this needs no DNS override. An account number of `1` works.
+- The MQTT login is not in the packet, and it stayed the same when the fountain was reset, so it appears to be set at the factory (inferred).
+- **Neither the hotspot nor the packet is encrypted**, so someone nearby could read the Wi-Fi password while it is sent. The Petlibro app has the same weakness.
+
+Related: [tannerln7/Petlibro-Home-Assistant](https://github.com/tannerln7/Petlibro-Home-Assistant) uses the same kind of packet with command `02`, which carries only the broker and the account number, to change the broker of a PLAF203 that is already on Wi-Fi (reported). [threethan's fork](https://github.com/threethan/petlibro-local-camera) sets up a PLAF203 over Bluetooth with command `01` for the Wi-Fi details and `02` for the broker (reported).
+
+Source: `addon/app/devices.py`, search `_answer_binding`.
 
 ## Contributing
 

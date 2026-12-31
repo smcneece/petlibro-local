@@ -19,6 +19,28 @@ Requires Python 3.9+, no extra packages.
 
 ---
 
+## wifi_setup.py — Set up a device without the Petlibro app
+
+Puts a new or reset device on your Wi-Fi and points it at your own broker, with no Petlibro app,
+account or cloud, and no DNS override. You join the hotspot the device opens in setup mode by hand,
+and the script does the rest. With `--learn` it also gets the device's MQTT login, so you can add it
+with Manual Setup.
+
+    python3 wifi_setup.py --broker <your Home Assistant's IP address> --learn
+
+Tested on a Dockstream RFID Smart Fountain (PLWF305, firmware 1.0.21). Other models may work
+differently or not at all. If you reset a feeder, write down its feeding plans first, in case the
+reset clears them, and have another way to feed your pet ready.
+
+Requires Python 3.9+, no extra packages, and a computer with Wi-Fi.
+
+> **Security:** the device's hotspot has no password and the setup message is not encrypted, so someone
+> nearby could read your Wi-Fi password while it is sent. The Petlibro app has the same weakness. The
+> script asks for the password, doesn't show it and never saves it. `--learn` shows the device's MQTT
+> login on screen, so do not post that output publicly.
+
+---
+
 ## replay_capture.py — Play a device against your own broker
 
 Plays the device side of a session (a made-up Granary-style one, or the messages from a `mqtt_proxy.py`

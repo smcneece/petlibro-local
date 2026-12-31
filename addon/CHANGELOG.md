@@ -2,6 +2,13 @@
 
 For full release notes and details on each version, see the [GitHub Releases page](https://github.com/smcneece/petlibro-local/releases).
 
+## 2026.12.7
+- New: set up a device without the Petlibro app, account or cloud, with a script you run on a computer with Wi-Fi (contributed by adbsmith, PR #56, issue #52). It gives the device your Wi-Fi details and your broker's address, so it needs no DNS override either. Tested on one real device so far, a Dockstream RFID fountain (WF02); other models may work differently or not at all. See tools/TOOLS.md
+- Petlibro Local now answers a device that registers itself after its Wi-Fi was set up. Without an answer, the Dockstream RFID fountain gave up after 20 seconds and went back to setup mode (contributed by adbsmith, PR #55). The Luma is left alone, since it's status only
+- The debug capture no longer includes your Petlibro account number, which a device sends when it registers (contributed by adbsmith, PR #55)
+- New: French translation (contributed by tlimbert, PR #57). Pick it under Settings > Language
+- Fixed: on the Dockstream RFID fountain (WF02), the empty container counted as water, so Water Level read about 711 ml too high and the Low Water alert could not go off while the container was on with the default Alert Threshold (issue #54, reported and measured by adbsmith). The container's weight is now taken off in the app and in Home Assistant, and the Maintenance tab has the Empty Container setting for this model too. **Your Water Level will drop by about 711 ml once after updating**, so adjust any automation that compares it with a number. The Alert Threshold is now the amount of water left; if you had raised it to make up for the container, check it after updating. Drinks were never affected
+
 ## 2026.12.6
 - New in Home Assistant for the One RFID and Granary feeders: Food Refilled, Desiccant Replaced, Bowl Cleaned and Housing Cleaned buttons, which do the same as the ones on the Maintenance tab, and days remaining for the food refill, bowl and housing next to the desiccant one (issue #51, requested by Tp-danny)
 - Fixed: every fountain offered the Smart flow mode, but that is the sensor mode of the Dockstream 2 Cordless. The other fountains now only offer Continuous and Intermittent, in the app and in Home Assistant (issue #50, reported by t3rr0rz0n3)

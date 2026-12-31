@@ -139,5 +139,5 @@ Petlibro Local sends notifications through the channels you turn on:
 
 - MQTT broker host, port, username, and password for the app's own broker connection
 - Connection test runs automatically on save and shows a green or red indicator
-- Language selection (English included; additional locales can be contributed)
+- Language selection (English, German and French; more can be contributed)
 - All configuration is done in the Settings tab; no YAML to edit
