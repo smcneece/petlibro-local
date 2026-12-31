@@ -1188,6 +1188,8 @@ _PROTO_FIELDS     = frozenset({"cmd", "msgId", "code", "ts"})
 _SENSITIVE_FIELDS = frozenset({"wifiSsid", "wifiPassword", "audioUrl", "cameraAuthInfo"})
 # Extra names only the debug capture redacts, matched case-insensitively at any depth
 _REDACT_EXTRA_KEYS = frozenset({"ssid", "password", "pwd", "psk", "wifipwd", "bssid", "mac",
+                                # BINDING: the owner's Petlibro account number
+                                "memberid",
                                 # Luma: cloud storage keys and signed upload links, camera ID, and
                                 # face-print style data of the owner's cats
                                 "accesskeyid", "accesskeysecret", "secretaccesskey", "secretkey", "accesskey",
@@ -2626,6 +2628,18 @@ def _handle_message(serial: str, topic_str: str, raw: str):
         asyncio.ensure_future(_publish_ha_state(serial))
         return
 
+    if cmd == "BINDING":
+        # A device registering, which it does after its Wi-Fi was set up. An RFID
+        # fountain (firmware 1.0.21) that gets no answer hangs up after 20 seconds
+        # and goes back to setup mode (issue #52). Only devices added in the app
+        # get this far. A message that carries a code is itself an answer.
+        if "code" not in data:
+            asyncio.ensure_future(_answer_binding(serial, topic_str, data))
+        _store_versions(serial, data)
+        _mark_online(serial)
+        asyncio.ensure_future(_publish_ha_state(serial))
+        return
+
     if cmd == "DEVICE_START_EVENT":
         # Boots go in the NTP log with their restartReason (e.g. "other:0x100000"),
         # so the cause of a reboot can be judged from real data later. What the
@@ -2633,22 +2647,9 @@ def _handle_message(serial: str, topic_str: str, raw: str):
         # watchdog) is a Reddit user's reading, not confirmed here.
         _ntp_logger.info("BOOT %s... (%s): restartReason=%s fw=%s",
                          serial[:6], _device_name(serial), data.get("restartReason"), data.get("softwareVersion"))
-        # Device just booted. This is the only event we've ever seen carry
-        # softwareVersion/hardwareVersion, and until now nothing actually
-        # stored them anywhere, so whatever version a modal showed was
-        # either blank or a stale value resurrected from the on-disk cache
-        # from whenever it first got lucky and captured one, never refreshed.
-        version_changed = False
-        for key in ("softwareVersion", "hardwareVersion"):
-            if key in data and _state.get(serial, {}).get(key) != data[key]:
-                _state.setdefault(serial, {})[key] = data[key]
-                version_changed = True
-        if version_changed:
-            # Also refresh HA's own Device Info panel (sw_version/hw_version
-            # live in the discovery device block, not just a sensor state),
-            # otherwise it'd stay stuck on whatever discovery last published
-            # at add-on startup even though the sensors themselves update fine.
-            asyncio.ensure_future(republish_ha_discovery(serial))
+        # Device just booted. This and BINDING are the only messages we've seen
+        # carry softwareVersion/hardwareVersion.
+        _store_versions(serial, data)
         asyncio.ensure_future(_ack_device_start(serial, topic_str, data))
         _mark_online(serial)
         asyncio.ensure_future(_check_and_fire_alerts(serial))
@@ -3147,6 +3148,32 @@ async def _handle_fountain_drink(serial: str, data: dict) -> None:
                 _LOGGER.exception("Pet drink notification error")
     except Exception:
         _LOGGER.exception("WEIGHT_CHANGE_EVENT handling error for %s...", serial[:6])
+
+
+def _store_versions(serial: str, data: dict) -> None:
+    """Keep the firmware and hardware version a device reports about itself."""
+    version_changed = False
+    for key in ("softwareVersion", "hardwareVersion"):
+        if key in data and _state.get(serial, {}).get(key) != data[key]:
+            _state.setdefault(serial, {})[key] = data[key]
+            version_changed = True
+    if version_changed:
+        # Also refresh HA's own Device Info panel (sw_version/hw_version
+        # live in the discovery device block, not just a sensor state),
+        # otherwise it'd stay stuck on whatever discovery last published
+        # at add-on startup even though the sensors themselves update fine.
+        asyncio.ensure_future(republish_ha_discovery(serial))
+
+
+async def _answer_binding(serial: str, request_topic: str, data: dict) -> None:
+    if _client_ref is None:
+        return
+    reply = json.dumps({"cmd": "BINDING", "msgId": data.get("msgId", ""), "code": 0})
+    try:
+        await _client_ref.publish(request_topic.replace("/post", "/sub"), reply)
+        _LOGGER.info("Registration request from %s... answered", serial[:6])
+    except Exception:
+        _LOGGER.exception("Could not answer the registration request from %s...", serial[:6])
 
 
 async def _ack_device_start(serial: str, event_topic: str, data: dict) -> None:
